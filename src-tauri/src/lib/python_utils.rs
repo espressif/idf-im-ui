@@ -110,6 +110,8 @@ pub fn run_python_script_from_file(
         None => format!("{} {}", python_cmd, path),
     };
     let executor = command_executor::get_executor();
+    let powershell = command_executor::find_powershell();
+    let powershell = powershell.to_string_lossy();
 
     let output = match envs {
         Some(envs) => {
@@ -120,7 +122,7 @@ pub fn run_python_script_from_file(
 
             match std::env::consts::OS {
                 "windows" => executor.execute_with_env(
-                    "powershell",
+                    &powershell,
                     &["-Command", python_cmd, path, args.unwrap_or("")],
                     envs_str,
                 ),
@@ -129,7 +131,7 @@ pub fn run_python_script_from_file(
         }
         None => match std::env::consts::OS {
             "windows" => executor.execute(
-                "powershell",
+                &powershell,
                 &["-Command", python_cmd, path, args.unwrap_or("")],
             ),
             _ => executor.execute("bash", &["-c", &callable]),

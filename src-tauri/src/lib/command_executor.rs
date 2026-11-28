@@ -142,88 +142,137 @@ pub fn get_powershell_version() -> std::io::Result<i32> {
     Ok(version)
 }
 
+/// Returns the PowerShell executable to use for everything EIM runs or opens
+/// in PowerShell (scripts, interactive `eim shell`, terminals opened from the
+/// GUI, desktop shortcuts, Windows Terminal profiles).
+///
+/// PowerShell 7 (`pwsh`) is preferred over the in-box Windows PowerShell 5.1
+/// whenever it is installed, wherever it is installed (MSI, MS Store / MSIX,
+/// winget, scoop, ...). The result is resolved once and cached for the
+/// lifetime of the process.
+///
+/// On non-Windows platforms this is simply `pwsh`.
+pub fn find_powershell() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        static POWERSHELL: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        POWERSHELL.get_or_init(resolve_windows_powershell).clone()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::path::PathBuf::from("pwsh")
+    }
+}
+
 #[cfg(target_os = "windows")]
-fn find_powershell() -> std::path::PathBuf {
-    // 1. Well-known fixed install paths.
+fn resolve_windows_powershell() -> std::path::PathBuf {
     let program_files =
         std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
     let program_files_x86 = std::env::var("ProgramFiles(x86)")
         .unwrap_or_else(|_| r"C:\Program Files (x86)".to_string());
     let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
 
-    let known_paths = [
-        // PowerShell 7 MSI default (plus WOW6432Node fallback).
-        format!(r"{}\PowerShell\7\pwsh.exe", program_files),
-        format!(r"{}\PowerShell\7\pwsh.exe", program_files_x86),
-        // In-box Windows PowerShell 5.1 on Windows 10/11.
-        format!(
-            r"{}\System32\WindowsPowerShell\v1.0\powershell.exe",
-            system_root
+    // Every lookup method is exhausted for pwsh before falling back to
+    // Windows PowerShell: the in-box powershell.exe always exists, so checking
+    // its fixed path early would hide any pwsh not installed via the MSI.
+    let candidates = [
+        (
+            "pwsh.exe",
+            [
+                // PowerShell 7 MSI default (plus WOW6432Node fallback).
+                format!(r"{}\PowerShell\7\pwsh.exe", program_files),
+                format!(r"{}\PowerShell\7\pwsh.exe", program_files_x86),
+            ],
         ),
-        format!(
-            r"{}\SysWOW64\WindowsPowerShell\v1.0\powershell.exe",
-            system_root
+        (
+            "powershell.exe",
+            [
+                // In-box Windows PowerShell 5.1 on Windows 10/11.
+                format!(
+                    r"{}\System32\WindowsPowerShell\v1.0\powershell.exe",
+                    system_root
+                ),
+                format!(
+                    r"{}\SysWOW64\WindowsPowerShell\v1.0\powershell.exe",
+                    system_root
+                ),
+            ],
         ),
     ];
 
-    for path in &known_paths {
-        if std::path::Path::new(path).is_file() {
-            return std::path::PathBuf::from(path);
-        }
-    }
-
-    // 2. App Paths in both HKLM (machine-wide) and HKCU (per-user installs).
-    for exe in &["pwsh.exe", "powershell.exe"] {
-        for hive in &["HKLM", "HKCU"] {
-            let key = format!(
-                r"{}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{}",
-                hive, exe
-            );
-            if let Ok(output) = std::process::Command::new("reg")
-                .args(["query", &key, "/ve"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-            {
-                if output.status.success() {
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    // Output format: "    (Default)    REG_SZ    C:\path\to\exe"
-                    for line in stdout.lines() {
-                        if line.contains("REG_SZ") {
-                            if let Some(path) = line.split("REG_SZ").nth(1) {
-                                let path = path.trim().trim_matches('"');
-                                // Ignore empty/stale entries — only return a
-                                // path that still resolves on disk.
-                                if !path.is_empty() && std::path::Path::new(path).is_file() {
-                                    return std::path::PathBuf::from(path);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    for exe in &["pwsh.exe", "powershell.exe"] {
-        if let Ok(output) = std::process::Command::new("where.exe")
-            .arg(exe)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
+    for (exe, known_paths) in &candidates {
+        // 1. Well-known fixed install paths.
+        if let Some(path) = known_paths
+            .iter()
+            .map(std::path::PathBuf::from)
+            .find(|p| p.is_file())
         {
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                for line in stdout.lines() {
-                    let path = line.trim();
-                    if !path.is_empty() && std::path::Path::new(path).is_file() {
-                        return std::path::PathBuf::from(path);
-                    }
-                }
-            }
+            return path;
+        }
+        // 2. App Paths in both HKLM (machine-wide) and HKCU (per-user installs).
+        if let Some(path) = find_in_app_paths(exe) {
+            return path;
+        }
+        // 3. PATH lookup (MS Store execution alias, scoop shims, ...).
+        if let Some(path) = find_with_where(exe) {
+            return path;
         }
     }
 
     // 4. Last resort: bare name (Command::new resolves it through PATH).
     std::path::PathBuf::from("powershell")
+}
+
+#[cfg(target_os = "windows")]
+fn find_in_app_paths(exe: &str) -> Option<std::path::PathBuf> {
+    for hive in &["HKLM", "HKCU"] {
+        let key = format!(
+            r"{}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{}",
+            hive, exe
+        );
+        let Ok(output) = Command::new("reg")
+            .args(["query", &key, "/ve"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // Output format: "    (Default)    REG_SZ    C:\path\to\exe"
+        for line in stdout.lines() {
+            if let Some(path) = line.split("REG_SZ").nth(1) {
+                let path = path.trim().trim_matches('"');
+                // Ignore empty/stale entries — only return a path that
+                // still resolves on disk.
+                if !path.is_empty() && std::path::Path::new(path).is_file() {
+                    return Some(std::path::PathBuf::from(path));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn find_with_where(exe: &str) -> Option<std::path::PathBuf> {
+    let output = Command::new("where.exe")
+        .arg(exe)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let path = stdout
+        .lines()
+        .map(str::trim)
+        .find(|p| !p.is_empty() && std::path::Path::new(p).is_file())
+        .map(std::path::PathBuf::from);
+    path
 }
 
 #[cfg(target_os = "windows")]

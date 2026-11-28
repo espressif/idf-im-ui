@@ -1499,27 +1499,6 @@ pub async fn install_prerequisites(
     Ok(())
 }
 
-pub fn get_correct_powershell_command() -> String {
-    match command_executor::execute_command_direct("pwsh", &["--version"]) {
-        Ok(o) => {
-            if o.status.success() {
-                debug!("Powershell core is available: {:?}", o.stdout);
-                "pwsh".to_string()
-            } else {
-                debug!(
-                    "Powershell core check failed: {:?}, {:?}",
-                    o.stdout, o.stderr
-                );
-                "powershell".to_string()
-            }
-        }
-        Err(_) => {
-            debug!("Powershell core not found, using powershell");
-            "powershell".to_string()
-        }
-    }
-}
-
 /// Adds a new directory to the system's PATH environment variable.
 ///
 /// This function appends the new directory to the current process PATH if it's not
