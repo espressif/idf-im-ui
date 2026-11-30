@@ -699,7 +699,7 @@ fn create_terminal_profile(
         "guid": guid,
         "name": name,
         "commandline": format!(
-            "\"{}\" -NoExit -ExecutionPolicy Bypass -Command \"& {{. '{}' }}\"",
+            "\"{}\" -NoExit -ExecutionPolicy Bypass -NoProfile -Command \"& {{. '{}' }}\"",
             command_executor::find_powershell().display(),
             profile_script_path.replace("\\", "\\\\")
         ),

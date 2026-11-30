@@ -334,12 +334,14 @@ pub fn open_terminal_with_script(script_path: String) -> Result<bool, String> {
             return Err(format!("Script not found: {}", script_path));
         }
 
-        // Dot-source the activation script into the interactive session (after
-        // the user's own profile) so the functions it defines stay in scope.
+        // Dot-source the activation script into the interactive session so the
+        // functions it defines stay in scope. -NoProfile keeps this terminal
+        // working even if the user's own PowerShell profile is broken.
         let dot_source = format!(". '{}'", script_path.replace('\'', "''"));
         let mut cmd = Command::new(idf_im_lib::command_executor::find_powershell());
         cmd.args([
             "-NoLogo",
+            "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
             "-NoExit",
