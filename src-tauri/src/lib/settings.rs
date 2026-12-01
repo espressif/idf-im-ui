@@ -3,18 +3,29 @@ use config::{Config, ConfigError};
 use log::warn;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::PathBuf;
 use struct_iterable::Iterable;
 use uuid::Uuid;
 
+use crate::file_lock;
 use crate::idf_config::{
     Base64Bytes, IdfConfig, IdfInstallation, InstallationStatus, IDF_CONFIG_FILE_NAME,
     IDF_CONFIG_FILE_VERSION,
 };
 use crate::system_dependencies::PYTHON_NAME_TO_INSTALL;
 use crate::utils::{get_git_path, is_valid_idf_directory};
+
+/// Empty `eim_idf.json` contents used when the file does not exist yet.
+fn new_idf_config(git_path: String) -> IdfConfig {
+    IdfConfig {
+        git_path,
+        idf_selected_id: String::new(),
+        idf_installed: Vec::new(),
+        eim_path: None,
+        version: Some(IDF_CONFIG_FILE_VERSION.to_string()),
+    }
+}
 
 macro_rules! merge_fields {
     ($self:expr, $other:expr, $($field:ident),*) => {
@@ -302,14 +313,7 @@ impl Settings {
         }
 
         let toml_value = toml::to_string(self).map_err(|e| ConfigError::Message(e.to_string()))?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .create(true)
-            .open(&final_path)
-            .map_err(|e| ConfigError::Message(e.to_string()))?;
-
-        file.write_all(toml_value.as_bytes())
+        file_lock::write_atomic(&final_path, toml_value.as_bytes())
             .map_err(|e| ConfigError::Message(e.to_string()))
     }
 
@@ -408,43 +412,39 @@ impl Settings {
 
         let git_path = get_git_path().map_err(|e| anyhow!("Failed to get git path: {}", e))?;
 
-        // Load existing config so finished entries are not clobbered
-        let mut config = IdfConfig::from_file(&json_path).unwrap_or_else(|_| IdfConfig {
-            git_path,
-            idf_selected_id: String::new(),
-            idf_installed: Vec::new(),
-            eim_path: None,
-            version: Some(IDF_CONFIG_FILE_VERSION.to_string()),
-        });
+        // Load existing config under the lock so finished entries are not clobbered
+        let pending_ids = IdfConfig::update_file_or_new(
+            &json_path,
+            true,
+            || new_idf_config(git_path),
+            |config| {
+                let mut pending_ids = HashMap::new();
+                for version in self.idf_versions.iter().flatten() {
+                    let paths = self.get_version_paths(version)?;
+                    let pending_path = paths.idf_path.to_string_lossy().into_owned();
+                    let id = format!("esp-idf-{}", Uuid::new_v4().to_string().replace("-", ""));
 
-        let mut pending_ids = HashMap::new();
+                    pending_ids.insert(paths.actual_version.clone(), id.clone());
 
-        if let Some(versions) = &self.idf_versions {
-            for version in versions {
-                let paths = self.get_version_paths(version)?;
-                let pending_path = paths.idf_path.to_string_lossy().into_owned();
-                let id = format!("esp-idf-{}", Uuid::new_v4().to_string().replace("-", ""));
-
-                pending_ids.insert(paths.actual_version.clone(), id.clone());
-
-                // Replace any existing entry at the same path; otherwise append
-                config.idf_installed.retain(|e| e.path != pending_path);
-                config.idf_installed.push(IdfInstallation {
-                    id,
-                    name: paths.actual_version,
-                    path: pending_path,
-                    idf_tools_path: paths.tool_install_directory.to_string_lossy().into_owned(),
-                    activation_script: None,
-                    python: None,
-                    installation_config: None,
-                    status: InstallationStatus::InProgress,
-                });
-            }
-        }
+                    // Replace any existing entry at the same path; otherwise append
+                    config.idf_installed.retain(|e| e.path != pending_path);
+                    config.idf_installed.push(IdfInstallation {
+                        id,
+                        name: paths.actual_version,
+                        path: pending_path,
+                        idf_tools_path: paths.tool_install_directory.to_string_lossy().into_owned(),
+                        activation_script: None,
+                        python: None,
+                        installation_config: None,
+                        status: InstallationStatus::InProgress,
+                    });
+                }
+                Ok(pending_ids)
+            },
+        )?;
 
         self.pending_installation_ids = Some(pending_ids);
-
-        config.to_file(json_path, true, false)
+        Ok(())
     }
 
     /// Decodes `Settings` from the bincode blob stored as `installation_config`.
@@ -518,18 +518,11 @@ impl Settings {
         let settings_binary =
             bincode::serialize(self).map_err(|e| anyhow!("Failed to serialize settings: {}", e))?;
 
-        if let Some(versions) = &self.idf_versions {
-            let mut idf_config = IdfConfig::from_file(&json_path).unwrap_or_else(|_| {
-                let git_path = get_git_path().unwrap_or_default();
-                IdfConfig {
-                    git_path,
-                    idf_selected_id: String::new(),
-                    idf_installed: Vec::new(),
-                    eim_path: None,
-                    version: Some(IDF_CONFIG_FILE_VERSION.to_string()),
-                }
-            });
-
+        let Some(versions) = &self.idf_versions else {
+            return Ok(());
+        };
+        let new_config = || new_idf_config(get_git_path().unwrap_or_default());
+        IdfConfig::update_file_or_new(&json_path, true, new_config, |idf_config| {
             for version in versions {
                 let paths = self.get_version_paths(version)?;
                 let installation_config = Some(Base64Bytes::new(settings_binary.clone()));
@@ -576,11 +569,8 @@ impl Settings {
                     status: InstallationStatus::Finished,
                 });
             }
-
-            idf_config.to_file(json_path, true, false)
-        } else {
             Ok(())
-        }
+        })
     }
 
     pub fn initialize_esp_ide_json(&self) -> Result<()> {
@@ -825,5 +815,55 @@ mod installation_config_tests {
     #[test]
     fn garbage_blob_is_rejected() {
         assert!(Settings::from_installation_config(&[0xff, 0xff, 0xff]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod file_write_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn save_writes_config_file_that_loads_back() -> Result<()> {
+        let dir = tempdir()?;
+        let settings = Settings {
+            config_file_save_path: Some(dir.path().to_path_buf()),
+            target: Some(vec!["esp32s3".to_string()]),
+            ..Default::default()
+        };
+        settings.save()?;
+        settings.save()?;
+
+        let saved = fs::read_to_string(dir.path().join("eim_config.toml"))?;
+        let loaded: Settings = toml::from_str(&saved)?;
+        assert_eq!(loaded.target, settings.target);
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_then_saved_installation_keeps_id_and_finishes() -> Result<()> {
+        let dir = tempdir()?;
+        let json_dir = dir.path().join("tools");
+        let mut settings = Settings {
+            path: Some(dir.path().join("esp")),
+            esp_idf_json_path: Some(json_dir.to_string_lossy().into_owned()),
+            idf_versions: Some(vec!["v5.4".to_string()]),
+            ..Default::default()
+        };
+        settings.create_pending_esp_ide_json()?;
+        settings.save_esp_ide_json()?;
+
+        let config = IdfConfig::from_file(json_dir.join(IDF_CONFIG_FILE_NAME))?;
+        assert_eq!(config.idf_installed.len(), 1);
+        let installation = &config.idf_installed[0];
+        assert_eq!(installation.status, InstallationStatus::Finished);
+        let pending_id = settings
+            .pending_installation_ids
+            .as_ref()
+            .and_then(|ids| ids.values().next());
+        assert_eq!(pending_id, Some(&installation.id));
+        assert_eq!(config.idf_selected_id, installation.id);
+        Ok(())
     }
 }
