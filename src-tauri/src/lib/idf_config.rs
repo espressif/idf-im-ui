@@ -1,6 +1,6 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use base64::Engine;
-use log::debug;
+use log::{debug, warn};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::env;
@@ -17,8 +17,36 @@ const CONFIG_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 fn lock_config(path: &Path) -> Result<FileLock> {
     let parent = file_lock::parent_dir(path);
     fs::create_dir_all(parent)
-        .with_context(|| anyhow!("Failed to create directory {}", parent.display()))?;
+        .with_context(|| format!("Failed to create directory {}", parent.display()))?;
     FileLock::acquire(path, CONFIG_LOCK_TIMEOUT)
+}
+
+/// Reads the config at `path`, or returns `new_config()` when the file does not exist.
+///
+/// A file that cannot be parsed is renamed to `<name>.corrupt` before starting over, so its
+/// contents are kept. Any other read error is returned instead of overwriting the file.
+fn load_or_new(path: &Path, new_config: impl FnOnce() -> IdfConfig) -> Result<IdfConfig> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(new_config()),
+        Err(e) => return Err(e).with_context(|| format!("Failed to read {}", path.display())),
+    };
+    match serde_json::from_str(&content) {
+        Ok(config) => Ok(config),
+        Err(parse_error) => {
+            let mut backup_name = path.file_name().unwrap_or_default().to_os_string();
+            backup_name.push(".corrupt");
+            let backup = path.with_file_name(backup_name);
+            fs::rename(path, &backup)
+                .with_context(|| format!("Failed to move unreadable {} aside", path.display()))?;
+            warn!(
+                "{} could not be parsed ({parse_error}); moved it to {} and started a new one",
+                path.display(),
+                backup.display()
+            );
+            Ok(new_config())
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -428,7 +456,8 @@ impl IdfConfig {
     }
 
     /// Like [`IdfConfig::update_file`], but starts from `new_config()` when the file is
-    /// missing or cannot be parsed.
+    /// missing. A file that cannot be parsed is kept as `<name>.corrupt`; other read errors
+    /// are returned.
     pub fn update_file_or_new<P: AsRef<Path>, T>(
         path: P,
         pretty: bool,
@@ -436,8 +465,7 @@ impl IdfConfig {
         change: impl FnOnce(&mut IdfConfig) -> Result<T>,
     ) -> Result<T> {
         let path = path.as_ref();
-        let load = || Ok(IdfConfig::from_file(path).unwrap_or_else(|_| new_config()));
-        Self::update_locked(path, pretty, load, change)
+        Self::update_locked(path, pretty, || load_or_new(path, new_config), change)
     }
 
     fn update_locked<T>(
@@ -1073,6 +1101,40 @@ mod tests {
         })?;
         assert_eq!(count, 1);
         assert_eq!(IdfConfig::from_file(&config_path)?.idf_installed.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_file_or_new_keeps_corrupt_file_as_backup() -> Result<()> {
+        let dir = tempdir()?;
+        let config_path = dir.path().join(IDF_CONFIG_FILE_NAME);
+        fs::write(&config_path, "{ not json")?;
+
+        IdfConfig::update_file_or_new(&config_path, true, create_test_config, |_| Ok(()))?;
+
+        let backup = dir.path().join(format!("{IDF_CONFIG_FILE_NAME}.corrupt"));
+        assert_eq!(fs::read_to_string(backup)?, "{ not json");
+        let ids = |config: IdfConfig| -> Vec<String> {
+            config.idf_installed.into_iter().map(|i| i.id).collect()
+        };
+        assert_eq!(
+            ids(IdfConfig::from_file(&config_path)?),
+            ids(create_test_config())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_file_or_new_returns_read_errors_without_writing() -> Result<()> {
+        let dir = tempdir()?;
+        let config_path = dir.path().join(IDF_CONFIG_FILE_NAME);
+        fs::create_dir(&config_path)?;
+
+        let result =
+            IdfConfig::update_file_or_new(&config_path, true, create_test_config, |_| Ok(()));
+
+        assert!(result.is_err());
+        assert!(config_path.is_dir());
         Ok(())
     }
 }
