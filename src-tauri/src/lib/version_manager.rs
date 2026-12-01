@@ -549,34 +549,59 @@ pub fn run_command_using_activation_script(
 /// Starts an interactive shell with the given activation script sourced, handing
 /// control of the current terminal to the user until they exit that shell.
 ///
-/// Simply sourcing the activation script and then `exec`ing the user's shell
+/// Simply sourcing the activation script and then starting a new shell
 /// only carries over environment variables: aliases and shell functions (which
 /// the activation script also defines, e.g. `idf.py`) are interpreter state,
-/// not part of the process environment, so they don't survive an `exec` into a
-/// fresh shell process. Instead we start the target shell using its own
-/// startup-file mechanism (bash `--rcfile`, zsh `ZDOTDIR`, fish
-/// `--init-command`) so the activation script is sourced *inside* the very
-/// shell session the user ends up in, alongside their normal rc file.
+/// not part of the process environment, so they don't survive into a
+/// fresh shell process. Instead the activation script is sourced *inside* the
+/// very shell session the user ends up in, after their normal profile / rc file.
+///
+/// On Windows, PowerShell is started directly (not through the script wrapper
+/// of `run_script_from_string_streaming`, whose session settings would leak
+/// into the user's shell) with `-NoExit -Command ". '<activation script>'"`.
+/// The user's PowerShell profile is loaded first, so their prompt and
+/// customizations are kept. PowerShell 7 is preferred over Windows
+/// PowerShell 5.1, see [`crate::command_executor::find_powershell`].
 #[cfg(target_os = "windows")]
 pub fn run_interactive_shell_using_activation_script(
     activation_script: &str,
 ) -> anyhow::Result<ExitStatus> {
+    let shell = crate::command_executor::find_powershell();
     debug!(
-        "Starting interactive shell using activation script {}",
+        "Starting interactive shell {} using activation script {}",
+        shell.display(),
         activation_script
     );
-    // On Windows the activation profile is run with `-NoExit -File`, so it
-    // executes inside the same PowerShell session the user keeps using -
-    // functions/aliases it defines are naturally still in scope.
-    let script = format!(". \"{}\"\r\npowershell -NoExit -NoLogo", activation_script);
+    let dot_source = format!(". '{}'", activation_script.replace('\'', "''"));
 
-    let executor = crate::command_executor::get_executor();
-    match executor.run_script_from_string_streaming(&script) {
-        Ok(status) => Ok(status),
-        Err(e) => Err(anyhow!("Failed to start interactive shell: {}", e)),
-    }
+    std::process::Command::new(&shell)
+        .args([
+            "-NoExit",
+            "-NoLogo",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &dot_source,
+        ])
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .map_err(|e| {
+            anyhow!(
+                "Failed to start interactive shell {}: {}",
+                shell.display(),
+                e
+            )
+        })
 }
 
+/// Starts an interactive shell with the given activation script sourced, handing
+/// control of the current terminal to the user until they exit that shell.
+///
+/// The target shell is started using its own startup-file mechanism (bash
+/// `--rcfile`, zsh `ZDOTDIR`, fish `--init-command`) so the activation script
+/// is sourced inside the interactive session, alongside the user's rc file.
 #[cfg(not(target_os = "windows"))]
 pub fn run_interactive_shell_using_activation_script(
     activation_script: &str,

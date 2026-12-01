@@ -699,7 +699,8 @@ fn create_terminal_profile(
         "guid": guid,
         "name": name,
         "commandline": format!(
-            "powershell.exe -NoExit -ExecutionPolicy Bypass -NoProfile -Command \"& {{. '{}' }}\"",
+            "\"{}\" -NoExit -ExecutionPolicy Bypass -NoProfile -Command \"& {{. '{}' }}\"",
+            command_executor::find_powershell().display(),
             profile_script_path.replace("\\", "\\\\")
         ),
         "hidden": false,
@@ -1182,6 +1183,10 @@ pub fn create_desktop_shortcut(
             let variables = vec![
                 ("custom_profile_filename", filename.clone()),
                 ("name", idf_version.to_string()),
+                (
+                    "powershell_path",
+                    command_executor::find_powershell().display().to_string(),
+                ),
             ];
             let rendered = render_template(powershell_script_template, &variables);
 
