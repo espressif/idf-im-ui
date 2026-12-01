@@ -27,6 +27,7 @@ pub fn render_template(template: &str, variables: &[(&str, String)]) -> String {
     result
 }
 pub mod command_executor;
+pub mod file_lock;
 pub mod git_tools;
 pub mod idf_config;
 pub mod idf_features;

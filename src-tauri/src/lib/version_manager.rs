@@ -207,12 +207,13 @@ pub fn get_esp_ide_config(config_path: Option<&PathBuf>) -> Result<IdfConfig> {
 ///   that the version has been selected. On error, returns an `anyhow::Error` with a description of the error.
 pub fn select_idf_version(identifier: &str, config_path: Option<&PathBuf>) -> Result<String> {
     let config_path = config_path.cloned().unwrap_or_else(get_default_config_path);
-    let mut ide_config = IdfConfig::from_file(&config_path)?;
-    if ide_config.select_installation(identifier) {
-        ide_config.to_file(config_path, true, false)?;
-        return Ok(format!("Version {} selected", identifier));
-    }
-    Err(anyhow!("Version {} not installed", identifier))
+    IdfConfig::update_file(&config_path, true, |ide_config| {
+        if ide_config.select_installation(identifier) {
+            Ok(format!("Version {} selected", identifier))
+        } else {
+            Err(anyhow!("Version {} not installed", identifier))
+        }
+    })
 }
 
 /// Renames the specified ESP-IDF version in the configuration file.
@@ -239,14 +240,13 @@ pub fn rename_idf_version(
     config_path: Option<&PathBuf>,
 ) -> Result<String> {
     let config_path = config_path.cloned().unwrap_or_else(get_default_config_path);
-    let mut ide_config = IdfConfig::from_file(&config_path)?;
-    let res = ide_config.update_installation_name(identifier, new_name.to_string());
-    if res {
-        ide_config.to_file(config_path, true, false)?;
-        Ok(format!("Version {} renamed to {}", identifier, new_name))
-    } else {
-        Err(anyhow!("Version {} not installed", identifier))
-    }
+    IdfConfig::update_file(&config_path, true, |ide_config| {
+        if ide_config.update_installation_name(identifier, new_name.clone()) {
+            Ok(format!("Version {} renamed to {}", identifier, new_name))
+        } else {
+            Err(anyhow!("Version {} not installed", identifier))
+        }
+    })
 }
 
 /// Searches the user's desktop for a shortcut whose arguments contain the specified custom profile filename.
@@ -324,7 +324,7 @@ pub fn remove_single_idf_version(
 ) -> Result<String> {
     //TODO: remove also from path
     let config_path = config_path.cloned().unwrap_or_else(get_default_config_path);
-    let mut ide_config = IdfConfig::from_file(&config_path)?;
+    let ide_config = IdfConfig::from_file(&config_path)?;
     if let Some(installation) = ide_config
         .idf_installed
         .iter()
@@ -379,12 +379,14 @@ pub fn remove_single_idf_version(
             }
         }
 
-        if ide_config.remove_installation(identifier) {
-            debug!("Removed installation from config file");
-        } else {
-            return Err(anyhow!("Failed to remove installation from config file"));
-        }
-        ide_config.to_file(config_path, true, false)?;
+        IdfConfig::update_file(&config_path, true, |config| {
+            if config.remove_installation(&installation.id) {
+                debug!("Removed installation from config file");
+                Ok(())
+            } else {
+                Err(anyhow!("Failed to remove installation from config file"))
+            }
+        })?;
         if std::env::consts::OS == "windows" {
             // On Windows, also remove the desktop icon associated with the installation
             let script_ref = installation.activation_script.as_deref().unwrap_or("");
@@ -1744,5 +1746,55 @@ mod tests {
         assert_eq!(report.outdated[0].name, "esp32ulp-elf");
         assert_eq!(report.outdated[0].installed, "v0.11.0-esp32-20240304");
         assert_eq!(report.outdated[0].available, "v0.12.0-esp32-20260304");
+    }
+
+    #[test]
+    fn test_parallel_renames_and_appends_preserve_all_updates() {
+        use std::sync::Barrier;
+
+        let temp = TempDir::new().unwrap();
+        let config_path =
+            write_fake_idf_config(temp.path(), "/tmp/v5.4/esp-idf", "/tmp/v5.4/tools");
+        let barrier = Barrier::new(5);
+        let (path_ref, barrier_ref) = (&config_path, &barrier);
+        std::thread::scope(|scope| {
+            let rename_handle = scope.spawn(move || {
+                barrier_ref.wait();
+                rename_idf_version("esp-idf-test-id", "RenamedIDF".into(), Some(path_ref))
+            });
+            let appends: Vec<_> = (0..4)
+                .map(|i| {
+                    scope.spawn(move || {
+                        let mut entry = make_idf_installation(
+                            &format!("/tmp/app-{i}/esp-idf"),
+                            &format!("/tmp/app-{i}/tools"),
+                        );
+                        entry.id = format!("esp-idf-app-{i}");
+                        entry.name = format!("App-{i}");
+                        let mut cfg = IdfConfig::from_file(path_ref).unwrap();
+                        cfg.idf_installed = vec![entry];
+                        barrier_ref.wait();
+                        cfg.to_file(path_ref, true, true)
+                    })
+                })
+                .collect();
+            rename_handle.join().unwrap().unwrap();
+            for handle in appends {
+                handle.join().unwrap().unwrap();
+            }
+        });
+
+        let final_cfg = IdfConfig::from_file(&config_path).unwrap();
+        assert_eq!(final_cfg.idf_installed.len(), 5);
+        assert!(final_cfg
+            .idf_installed
+            .iter()
+            .any(|i| i.id == "esp-idf-test-id" && i.name == "RenamedIDF"));
+        assert!(select_idf_version("esp-idf-app-0", Some(&config_path)).is_ok());
+        assert!(select_idf_version("missing", Some(&config_path)).is_err());
+        assert_eq!(
+            IdfConfig::from_file(&config_path).unwrap().idf_selected_id,
+            "esp-idf-app-0"
+        );
     }
 }

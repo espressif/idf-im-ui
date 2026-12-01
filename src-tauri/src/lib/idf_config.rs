@@ -1,141 +1,24 @@
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
-use log::{debug, warn};
+use log::debug;
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime};
-use uuid::Uuid;
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::file_lock::{self, FileLock};
 
 const CONFIG_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
-const CONFIG_LOCK_RETRY: Duration = Duration::from_millis(10);
-const CONFIG_LOCK_STALE_AGE: Duration = Duration::from_secs(30);
-const WINDOWS_RENAME_RETRIES: u32 = 10;
 
-fn config_parent_dir(path: &Path) -> &Path {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    }
-}
-
-fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(IDF_CONFIG_FILE_NAME);
-    config_parent_dir(path).join(format!(".{name}.{suffix}"))
-}
-
-struct ConfigFileLock(PathBuf);
-
-impl ConfigFileLock {
-    fn acquire(config_path: &Path) -> Result<Self> {
-        Self::acquire_with_options(config_path, CONFIG_LOCK_TIMEOUT, CONFIG_LOCK_STALE_AGE)
-    }
-
-    fn acquire_with_options(
-        config_path: &Path,
-        timeout: Duration,
-        stale_age: Duration,
-    ) -> Result<Self> {
-        let lock_path = sibling_path(config_path, "lock");
-        let start = Instant::now();
-        loop {
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock_path)
-            {
-                Ok(mut file) => {
-                    let _ = writeln!(file, "{}", std::process::id());
-                    return Ok(Self(lock_path));
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    if remove_stale_lock(&lock_path, stale_age) {
-                        continue;
-                    }
-                }
-                Err(e)
-                    if e.kind() == io::ErrorKind::PermissionDenied
-                        && env::consts::OS == "windows" => {}
-                Err(e) => {
-                    return Err(e).with_context(|| anyhow!("creating lock {}", lock_path.display()))
-                }
-            }
-            if start.elapsed() >= timeout {
-                return Err(anyhow!(
-                    "Timed out waiting for lock {}",
-                    lock_path.display()
-                ));
-            }
-            thread::sleep(CONFIG_LOCK_RETRY);
-        }
-    }
-}
-
-impl Drop for ConfigFileLock {
-    fn drop(&mut self) {
-        if let Err(err) = fs::remove_file(&self.0) {
-            if err.kind() != io::ErrorKind::NotFound {
-                warn!("Failed to remove lock {}: {}", self.0.display(), err);
-            }
-        }
-    }
-}
-
-fn remove_stale_lock(lock_path: &Path, stale_age: Duration) -> bool {
-    let modified = match fs::metadata(lock_path).and_then(|m| m.modified()) {
-        Ok(time) => time,
-        Err(err) => return err.kind() == io::ErrorKind::NotFound,
-    };
-    if !SystemTime::now()
-        .duration_since(modified)
-        .is_ok_and(|age| age >= stale_age)
-    {
-        return false;
-    }
-    warn!("Removing stale config lock {}", lock_path.display());
-    fs::remove_file(lock_path)
-        .map(|()| true)
-        .unwrap_or_else(|err| err.kind() == io::ErrorKind::NotFound)
-}
-
-fn atomic_write_file(path: &Path, contents: &[u8]) -> Result<()> {
-    let temp_path = sibling_path(path, &format!("{}.tmp", Uuid::new_v4()));
-    let write_result = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)?;
-        file.write_all(contents)?;
-        file.flush()?;
-        file.sync_all()?;
-        drop(file);
-        // std::fs::rename replaces an existing target on Unix and Windows.
-        for attempt in 0..=WINDOWS_RENAME_RETRIES {
-            match fs::rename(&temp_path, path) {
-                Ok(()) => return Ok(()),
-                Err(e)
-                    if e.kind() == io::ErrorKind::PermissionDenied
-                        && env::consts::OS == "windows"
-                        && attempt < WINDOWS_RENAME_RETRIES =>
-                {
-                    thread::sleep(CONFIG_LOCK_RETRY);
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(())
-    })();
-    if write_result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    write_result.with_context(|| anyhow!("writing to file {} failed", path.display()))
+/// Creates the parent directory of `path` and takes the config file lock.
+fn lock_config(path: &Path) -> Result<FileLock> {
+    let parent = file_lock::parent_dir(path);
+    fs::create_dir_all(parent)
+        .with_context(|| anyhow!("Failed to create directory {}", parent.display()))?;
+    FileLock::acquire(path, CONFIG_LOCK_TIMEOUT)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -264,11 +147,7 @@ impl IdfConfig {
     /// ```
     pub fn to_file<P: AsRef<Path>>(&mut self, path: P, pretty: bool, append: bool) -> Result<()> {
         let path = path.as_ref();
-        let parent = config_parent_dir(path);
-        fs::create_dir_all(parent)
-            .with_context(|| anyhow!("Failed to create directory {}", parent.display()))?;
-
-        let _lock = ConfigFileLock::acquire(path)?;
+        let _lock = lock_config(path)?;
         self.write_locked(path, pretty, append)
     }
 
@@ -354,7 +233,7 @@ impl IdfConfig {
         }
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        atomic_write_file(path, json_string.as_bytes())
+        file_lock::write_atomic(path, json_string.as_bytes())
     }
 
     /// Reads and parses an IDF configuration from a file.
@@ -538,17 +417,52 @@ impl IdfConfig {
             .collect()
     }
 
+    /// Reads the configuration file, runs `change` under the file lock, and writes back on `Ok`.
+    pub fn update_file<P: AsRef<Path>, T>(
+        path: P,
+        pretty: bool,
+        change: impl FnOnce(&mut IdfConfig) -> Result<T>,
+    ) -> Result<T> {
+        let path = path.as_ref();
+        Self::update_locked(path, pretty, || IdfConfig::from_file(path), change)
+    }
+
+    /// Like [`IdfConfig::update_file`], but starts from `new_config()` when the file is
+    /// missing or cannot be parsed.
+    pub fn update_file_or_new<P: AsRef<Path>, T>(
+        path: P,
+        pretty: bool,
+        new_config: impl FnOnce() -> IdfConfig,
+        change: impl FnOnce(&mut IdfConfig) -> Result<T>,
+    ) -> Result<T> {
+        let path = path.as_ref();
+        let load = || Ok(IdfConfig::from_file(path).unwrap_or_else(|_| new_config()));
+        Self::update_locked(path, pretty, load, change)
+    }
+
+    fn update_locked<T>(
+        path: &Path,
+        pretty: bool,
+        load: impl FnOnce() -> Result<IdfConfig>,
+        change: impl FnOnce(&mut IdfConfig) -> Result<T>,
+    ) -> Result<T> {
+        let _lock = lock_config(path)?;
+        let mut config = load()?;
+        let result = change(&mut config)?;
+        config.write_locked(path, pretty, false)?;
+        Ok(result)
+    }
+
     /// Convenience: reads the config file, updates a status, and writes it back.
     pub fn update_status_in_file<P: AsRef<Path>>(
         config_path: P,
         identifier: &str,
         status: InstallationStatus,
     ) -> Result<()> {
-        let path = config_path.as_ref();
-        let _lock = ConfigFileLock::acquire(path)?;
-        let mut config = IdfConfig::from_file(path)?;
-        config.update_installation_status(identifier, status);
-        config.write_locked(path, true, false)
+        Self::update_file(config_path, true, |config| {
+            config.update_installation_status(identifier, status);
+            Ok(())
+        })
     }
 }
 
@@ -562,6 +476,7 @@ mod tests {
 
     use super::*;
     use std::fs;
+    use std::thread;
     use tempfile::tempdir;
 
     fn create_test_config() -> IdfConfig {
@@ -1139,33 +1054,25 @@ mod tests {
             .idf_installed
             .iter()
             .all(|item| item.status == Finished));
-        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        let leftover_temp_files = fs::read_dir(dir.path())?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftover_temp_files, 0);
         Ok(())
     }
 
     #[test]
-    fn test_lock_timeout_and_stale_lock_recovery() -> Result<()> {
-        use filetime::{set_file_mtime, FileTime};
-
+    fn test_update_file_or_new_creates_missing_file_and_directory() -> Result<()> {
         let dir = tempdir()?;
-        let config_path = dir.path().join(IDF_CONFIG_FILE_NAME);
-        let lock_path = sibling_path(&config_path, "lock");
-        fs::write(&lock_path, "999999\n")?;
+        let config_path = dir.path().join("nested").join(IDF_CONFIG_FILE_NAME);
 
-        let stale = CONFIG_LOCK_STALE_AGE;
-        assert!(ConfigFileLock::acquire_with_options(
-            &config_path,
-            Duration::from_millis(30),
-            stale
-        )
-        .is_err());
-        let past = FileTime::from_system_time(SystemTime::now() - Duration::from_secs(60));
-        set_file_mtime(&lock_path, past)?;
-        let recovered =
-            ConfigFileLock::acquire_with_options(&config_path, Duration::from_millis(200), stale)?;
-        assert!(lock_path.exists());
-        drop(recovered);
-        assert!(!lock_path.exists());
+        let count = IdfConfig::update_file_or_new(&config_path, true, create_test_config, |c| {
+            c.idf_installed.truncate(1);
+            Ok(c.idf_installed.len())
+        })?;
+        assert_eq!(count, 1);
+        assert_eq!(IdfConfig::from_file(&config_path)?.idf_installed.len(), 1);
         Ok(())
     }
 }
