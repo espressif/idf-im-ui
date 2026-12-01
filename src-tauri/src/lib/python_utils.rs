@@ -123,7 +123,13 @@ pub fn run_python_script_from_file(
             match std::env::consts::OS {
                 "windows" => executor.execute_with_env(
                     &powershell,
-                    &["-NoProfile", "-Command", python_cmd, path, args.unwrap_or("")],
+                    &[
+                        "-NoProfile",
+                        "-Command",
+                        python_cmd,
+                        path,
+                        args.unwrap_or(""),
+                    ],
                     envs_str,
                 ),
                 _ => executor.execute_with_env("bash", &["-c", &callable], envs_str),
@@ -132,7 +138,13 @@ pub fn run_python_script_from_file(
         None => match std::env::consts::OS {
             "windows" => executor.execute(
                 &powershell,
-                &["-NoProfile", "-Command", python_cmd, path, args.unwrap_or("")],
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    python_cmd,
+                    path,
+                    args.unwrap_or(""),
+                ],
             ),
             _ => executor.execute("bash", &["-c", &callable]),
         },
