@@ -280,3 +280,10 @@ printf '%s\n' "You are now using IDF version $IDF_VERSION."
 if test -n "$_EIM_BIN"; and test -x "$_EIM_BIN"
     $_EIM_BIN select "{{idf_version}}" >/dev/null 2>&1; and printf '%s\n' "eim select {{idf_version}}"
 end
+
+# Sync component registry in background (disowned: no job notices, output discarded, failures ignored)
+# Set EIM_SKIP_REGISTRY_SYNC to any non-empty value to disable.
+if test -z "$EIM_SKIP_REGISTRY_SYNC"; and command -q compote
+    compote registry sync </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null
+end

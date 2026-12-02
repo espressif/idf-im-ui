@@ -16,6 +16,45 @@ If you've installed multiple versions of ESP-IDF, there will be separate scripts
 > **Note**
 > The script must be sourced and not executed\!
 
+## Component Mirror Sync on Activation
+
+Every time you activate an ESP-IDF environment, whether by sourcing the activation script, clicking the **IDF\_PowerShell** desktop icon, or calling the CMD profile, the script starts `compote registry sync` in the background as its last step. This keeps the local component mirror (the one `IDF_COMPONENT_LOCAL_STORAGE_URL` points to) up to date with the ESP Component Registry, so `idf.py` can resolve components from local storage instead of downloading them on every build.
+
+The sync never blocks or bothers you:
+
+- It runs in the background, so your shell is ready right away.
+- All of its output is discarded, and you get no job notices.
+- If it fails (for example, you're offline or the registry can't be reached), the failure is ignored and the environment works as usual with the mirror's current contents.
+- If `compote` isn't on `PATH` after the Python environment is activated, the step is skipped.
+
+The installer runs the same sync once at install time, unless you pass `--skip-components-download` (see [CLI Commands](./cli_commands.md#install-command)).
+
+### Disabling the sync
+
+To turn off the background sync, set `EIM_SKIP_REGISTRY_SYNC` to any non-empty value before you activate the environment. Leave it unset or empty to keep the sync on.
+
+- **Bash / POSIX shell**:
+    ```bash
+    export EIM_SKIP_REGISTRY_SYNC=1
+    . /path/to/tools/activate_idf_{version}.sh
+    ```
+- **Fish**:
+    ```fish
+    set -gx EIM_SKIP_REGISTRY_SYNC 1
+    source /path/to/tools/activate_idf_{version}.fish
+    ```
+- **PowerShell** (current session, or permanently for your user):
+    ```powershell
+    $env:EIM_SKIP_REGISTRY_SYNC = '1'
+    [Environment]::SetEnvironmentVariable('EIM_SKIP_REGISTRY_SYNC', '1', 'User')
+    ```
+- **CMD**:
+    ```cmd
+    set EIM_SKIP_REGISTRY_SYNC=1
+    ```
+
+To turn it off permanently, set the variable in your shell startup file (for example `~/.bashrc` or `~/.config/fish/config.fish`). On Windows, set it as a user environment variable. The **IDF\_PowerShell** desktop icon starts a new process, so it only sees the variable if it's set permanently.
+
 ## Deactivating the Environment
 
 Each activation script has a matching **deactivation** script in the same directory. Sourcing it undoes the activation: it unsets `IDF_PATH`, `IDF_TOOLS_PATH`, `IDF_PYTHON_ENV_PATH`, `IDF_COMPONENT_LOCAL_STORAGE_URL`, `ESP_ROM_ELF_DIR`, `OPENOCD_SCRIPTS`, `ESP_IDF_VERSION` and any toolchain variables the activation set; strips the IDF entries from `PATH`; deactivates the Python virtual environment; and removes the `idf.py`, `esptool`, `espefuse`, `espsecure`, `otatool`, `parttool` shell functions/aliases and the `idf.py` tab completion.

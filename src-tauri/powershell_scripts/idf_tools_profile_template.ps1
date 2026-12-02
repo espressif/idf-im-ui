@@ -194,3 +194,18 @@ if ($_EimBinPath) {
         if ($LASTEXITCODE -eq 0) { Write-Host "eim select {{idf_version}}" }
     } catch {}
 }
+
+# Sync component registry in background (output discarded, failures ignored).
+# Set EIM_SKIP_REGISTRY_SYNC to any non-empty value to disable.
+$_CompoteCmd = if (-not $env:EIM_SKIP_REGISTRY_SYNC) { Get-Command compote -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 }
+if ($_CompoteCmd) {
+    try {
+        $_CompotePsi = New-Object System.Diagnostics.ProcessStartInfo
+        $_CompotePsi.FileName = $_CompoteCmd.Source
+        $_CompotePsi.Arguments = 'registry sync'
+        $_CompotePsi.UseShellExecute = $false
+        $_CompotePsi.CreateNoWindow = $true
+        [System.Diagnostics.Process]::Start($_CompotePsi) | Out-Null
+    } catch {}
+}
+Remove-Variable _CompoteCmd, _CompotePsi -ErrorAction SilentlyContinue
