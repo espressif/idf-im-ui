@@ -45,72 +45,53 @@ jobs:
           echo "version=${{ steps.tag.outputs.tag_name }}" >> $GITHUB_OUTPUT
           echo "release_url=${{ github.event.release.html_url || format('https://github.com/{0}/releases/tag/{1}', github.repository, steps.tag.outputs.tag_name) }}" >> $GITHUB_OUTPUT
 
-      - name: Download and calculate checksums for CLI
-        id: cli-checksums
+      - name: Download release assets and calculate checksums
+        id: checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.tag.outputs.tag_name }}
         run: |
-          # Authenticate the request to get proper asset URLs
-          ASSETS=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" "${{ github.event.release.assets_url || format('https://api.github.com/repos/{0}/releases/tags/{1}', github.repository, steps.tag.outputs.tag_name) }}")
+          # gh paginates for us; the raw /releases/{id}/assets endpoint returns
+          # only 30 assets per page, which silently dropped the GUI DMGs.
+          ASSETS=$(gh release view "$TAG_NAME" --repo "${{ github.repository }}" --json assets)
+          echo "Found $(echo "$ASSETS" | jq '.assets | length') release assets"
 
-          # macOS x64 CLI
-          macos_x64_url=$(echo "$ASSETS" | jq -r '.[] | select(.name == "eim-cli-macos-x64.zip") | .browser_download_url')
-          wget -q "$macos_x64_url" -O eim-cli-macos-x64.zip
-          macos_x64_sha=$(sha256sum eim-cli-macos-x64.zip | cut -d' ' -f1)
+          # Download a named asset and write <key>_url / <key>_sha to step outputs.
+          # Fails loudly if the asset is missing from the release.
+          fetch_asset() {
+            local name="$1" key="$2" url sha
+            url=$(echo "$ASSETS" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .url')
+            if [ -z "$url" ]; then
+              echo "::error::Release asset '$name' not found"
+              exit 1
+            fi
+            wget -q "$url" -O "$name"
+            sha=$(sha256sum "$name" | cut -d' ' -f1)
+            echo "${key}_url=$url" >> "$GITHUB_OUTPUT"
+            echo "${key}_sha=$sha" >> "$GITHUB_OUTPUT"
+          }
 
-          # macOS ARM64 CLI
-          macos_arm64_url=$(echo "$ASSETS" | jq -r '.[] | select(.name == "eim-cli-macos-aarch64.zip") | .browser_download_url')
-          wget -q "$macos_arm64_url" -O eim-cli-macos-aarch64.zip
-          macos_arm64_sha=$(sha256sum eim-cli-macos-aarch64.zip | cut -d' ' -f1)
+          # CLI (Homebrew formula)
+          fetch_asset eim-cli-macos-x64.zip     macos_x64
+          fetch_asset eim-cli-macos-aarch64.zip macos_arm64
+          fetch_asset eim-cli-linux-x64.zip     linux_x64
+          fetch_asset eim-cli-linux-aarch64.zip linux_arm64
 
-          # Linux x64 CLI
-          linux_x64_url=$(echo "$ASSETS" | jq -r '.[] | select(.name == "eim-cli-linux-x64.zip") | .browser_download_url')
-          wget -q "$linux_x64_url" -O eim-cli-linux-x64.zip
-          linux_x64_sha=$(sha256sum eim-cli-linux-x64.zip | cut -d' ' -f1)
-
-          # Linux ARM64 CLI
-          linux_arm64_url=$(echo "$ASSETS" | jq -r '.[] | select(.name == "eim-cli-linux-aarch64.zip") | .browser_download_url')
-          wget -q "$linux_arm64_url" -O eim-cli-linux-aarch64.zip
-          linux_arm64_sha=$(sha256sum eim-cli-linux-aarch64.zip | cut -d' ' -f1)
-
-          echo "macos_x64_url=$macos_x64_url" >> $GITHUB_OUTPUT
-          echo "macos_x64_sha=$macos_x64_sha" >> $GITHUB_OUTPUT
-          echo "macos_arm64_url=$macos_arm64_url" >> $GITHUB_OUTPUT
-          echo "macos_arm64_sha=$macos_arm64_sha" >> $GITHUB_OUTPUT
-          echo "linux_x64_url=$linux_x64_url" >> $GITHUB_OUTPUT
-          echo "linux_x64_sha=$linux_x64_sha" >> $GITHUB_OUTPUT
-          echo "linux_arm64_url=$linux_arm64_url" >> $GITHUB_OUTPUT
-          echo "linux_arm64_sha=$linux_arm64_sha" >> $GITHUB_OUTPUT
-
-      - name: Download and calculate checksums for GUI
-        id: gui-checksums
-        run: |
-          ASSETS=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" "${{ github.event.release.assets_url || format('https://api.github.com/repos/{0}/releases/tags/{1}', github.repository, steps.tag.outputs.tag_name) }}")
-
-          # macOS x64 GUI (DMG)
-          macos_x64_gui_url=$(echo "$ASSETS" | jq -r '.[] | select(.name == "eim-gui-macos-x64.dmg") | .browser_download_url')
-          wget -q "$macos_x64_gui_url" -O eim-gui-macos-x64.dmg
-          macos_x64_gui_sha=$(sha256sum eim-gui-macos-x64.dmg | cut -d' ' -f1)
-
-          # macOS ARM64 GUI (DMG)
-          macos_arm64_gui_url=$(echo "$ASSETS" | jq -r '.[] | select(.name == "eim-gui-macos-aarch64.dmg") | .browser_download_url')
-          wget -q "$macos_arm64_gui_url" -O eim-gui-macos-aarch64.dmg
-          macos_arm64_gui_sha=$(sha256sum eim-gui-macos-aarch64.dmg | cut -d' ' -f1)
-
-          echo "macos_x64_gui_url=$macos_x64_gui_url" >> $GITHUB_OUTPUT
-          echo "macos_x64_gui_sha=$macos_x64_gui_sha" >> $GITHUB_OUTPUT
-          echo "macos_arm64_gui_url=$macos_arm64_gui_url" >> $GITHUB_OUTPUT
-          echo "macos_arm64_gui_sha=$macos_arm64_gui_sha" >> $GITHUB_OUTPUT
+          # GUI (Homebrew cask)
+          fetch_asset eim-gui-macos-x64.dmg     macos_x64_gui
+          fetch_asset eim-gui-macos-aarch64.dmg macos_arm64_gui
 
       - name: Generate Homebrew Formula for CLI
         env:
           VERSION: ${{ steps.release-info.outputs.version }}
-          MACOS_X64_URL: ${{ steps.cli-checksums.outputs.macos_x64_url }}
-          MACOS_X64_SHA: ${{ steps.cli-checksums.outputs.macos_x64_sha }}
-          MACOS_ARM64_URL: ${{ steps.cli-checksums.outputs.macos_arm64_url }}
-          MACOS_ARM64_SHA: ${{ steps.cli-checksums.outputs.macos_arm64_sha }}
-          LINUX_X64_URL: ${{ steps.cli-checksums.outputs.linux_x64_url }}
-          LINUX_X64_SHA: ${{ steps.cli-checksums.outputs.linux_x64_sha }}
-          LINUX_ARM64_URL: ${{ steps.cli-checksums.outputs.linux_arm64_url }}
-          LINUX_ARM64_SHA: ${{ steps.cli-checksums.outputs.linux_arm64_sha }}
+          MACOS_X64_URL: ${{ steps.checksums.outputs.macos_x64_url }}
+          MACOS_X64_SHA: ${{ steps.checksums.outputs.macos_x64_sha }}
+          MACOS_ARM64_URL: ${{ steps.checksums.outputs.macos_arm64_url }}
+          MACOS_ARM64_SHA: ${{ steps.checksums.outputs.macos_arm64_sha }}
+          LINUX_X64_URL: ${{ steps.checksums.outputs.linux_x64_url }}
+          LINUX_X64_SHA: ${{ steps.checksums.outputs.linux_x64_sha }}
+          LINUX_ARM64_URL: ${{ steps.checksums.outputs.linux_arm64_url }}
+          LINUX_ARM64_SHA: ${{ steps.checksums.outputs.linux_arm64_sha }}
         run: |
           mkdir -p homebrew-repo/Formula
 
@@ -193,10 +174,10 @@ jobs:
       - name: Generate Homebrew Cask for GUI
         env:
           VERSION: ${{ steps.release-info.outputs.version }}
-          MACOS_X64_GUI_URL: ${{ steps.gui-checksums.outputs.macos_x64_gui_url }}
-          MACOS_X64_GUI_SHA: ${{ steps.gui-checksums.outputs.macos_x64_gui_sha }}
-          MACOS_ARM64_GUI_URL: ${{ steps.gui-checksums.outputs.macos_arm64_gui_url }}
-          MACOS_ARM64_GUI_SHA: ${{ steps.gui-checksums.outputs.macos_arm64_gui_sha }}
+          MACOS_X64_GUI_URL: ${{ steps.checksums.outputs.macos_x64_gui_url }}
+          MACOS_X64_GUI_SHA: ${{ steps.checksums.outputs.macos_x64_gui_sha }}
+          MACOS_ARM64_GUI_URL: ${{ steps.checksums.outputs.macos_arm64_gui_url }}
+          MACOS_ARM64_GUI_SHA: ${{ steps.checksums.outputs.macos_arm64_gui_sha }}
         run: |
           mkdir -p homebrew-repo/Casks
 
