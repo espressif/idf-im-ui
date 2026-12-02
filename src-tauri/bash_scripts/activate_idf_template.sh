@@ -262,3 +262,9 @@ printf '%s\n' "You are now using IDF version $IDF_VERSION."
 if [ -n "$_EIM_BIN" ] && [ -x "$_EIM_BIN" ]; then
     "$_EIM_BIN" select "{{idf_version}}" >>/dev/null 2>&1 && printf '%s\n' "eim select {{idf_version}}"
 fi
+
+# Sync component registry in background (detached subshell: no job notices, output discarded, failures ignored)
+# Set EIM_SKIP_REGISTRY_SYNC to any non-empty value to disable.
+if [ -z "${EIM_SKIP_REGISTRY_SYNC-}" ] && command -v compote >/dev/null 2>&1; then
+    ( compote registry sync </dev/null >/dev/null 2>&1 & ) 2>/dev/null
+fi

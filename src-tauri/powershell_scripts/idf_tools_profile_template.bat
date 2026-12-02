@@ -82,6 +82,12 @@ if defined _EimBinPath (
     call %_EimBinPath% select "{{idf_version}}" 2>nul
 )
 
+REM Sync component registry in background (no window, output discarded, failures ignored)
+REM Set EIM_SKIP_REGISTRY_SYNC to any non-empty value to disable.
+if not defined EIM_SKIP_REGISTRY_SYNC (
+    where compote >nul 2>&1 && start "" /B compote registry sync >nul 2>&1
+)
+
 goto :end
 
 :print_env
