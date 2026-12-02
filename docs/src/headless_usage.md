@@ -111,6 +111,8 @@ When you install an ESP-IDF version, EIM also writes a matching **deactivation**
 
 The deactivation script is removed automatically when the corresponding version is uninstalled via `eim remove`. See [After Installing](./after_installing.md#deactivating-the-environment) for the file names and the variables each deactivation script unsets.
 
+Sourcing the activation script also starts `compote registry sync` in the background to keep the local component mirror up to date. In CI and containers this is harmless: the output is discarded, a failure (for example, no network) is ignored, and nothing waits for it to finish. A short-lived job may exit before the sync completes. To skip it entirely (for example, in fully offline or reproducible builds), set `EIM_SKIP_REGISTRY_SYNC=1` in the job environment or in your Dockerfile (`ENV EIM_SKIP_REGISTRY_SYNC=1`). See [After Installing](./after_installing.md#disabling-the-sync).
+
 ## CI/CD Integration
 
 ### GitHub Actions

@@ -225,6 +225,10 @@ On Linux and macOS, EIM creates activation scripts for both **Bash** and **Fish*
 
 On Windows, EIM creates a **PowerShell** profile script (`Microsoft.{version}.PowerShell_profile.ps1`). Additionally, you can optionally create a CMD batch file by setting `create_bat_activation_script = true` in your configuration.
 
+### Why does a `compote` process appear after I activate the environment?
+
+Each activation script starts `compote registry sync` in the background as its last step. This keeps the local component mirror up to date, so `idf.py` can resolve components from local storage instead of downloading them during builds. Its output is discarded and failures are ignored. If you're offline, the sync fails silently and the environment still works. To turn it off, set `EIM_SKIP_REGISTRY_SYNC=1` (any non-empty value works) before activating. See [After Installing](./after_installing.md#component-mirror-sync-on-activation).
+
 ### Should I use CMD (Command Prompt) batch files?
 
 **No.** We strongly recommend using **PowerShell** instead of CMD (Command Prompt) on Windows. The batch file (`.bat`) support exists only for backward compatibility and will be abandoned in a future release.
