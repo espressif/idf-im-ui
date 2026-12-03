@@ -1,14 +1,53 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use base64::Engine;
-use log::debug;
+use log::{debug, warn};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::Path;
+use std::time::Duration;
 
-use crate::ensure_path;
+use crate::file_lock::{self, FileLock};
+
+const CONFIG_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Creates the parent directory of `path` and takes the config file lock.
+fn lock_config(path: &Path) -> Result<FileLock> {
+    let parent = file_lock::parent_dir(path);
+    fs::create_dir_all(parent)
+        .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+    FileLock::acquire(path, CONFIG_LOCK_TIMEOUT)
+}
+
+/// Reads the config at `path`, or returns `new_config()` when the file does not exist.
+///
+/// A file that cannot be parsed is renamed to `<name>.corrupt` before starting over, so its
+/// contents are kept. Any other read error is returned instead of overwriting the file.
+fn load_or_new(path: &Path, new_config: impl FnOnce() -> IdfConfig) -> Result<IdfConfig> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(new_config()),
+        Err(e) => return Err(e).with_context(|| format!("Failed to read {}", path.display())),
+    };
+    match serde_json::from_str(&content) {
+        Ok(config) => Ok(config),
+        Err(parse_error) => {
+            let mut backup_name = path.file_name().unwrap_or_default().to_os_string();
+            backup_name.push(".corrupt");
+            let backup = path.with_file_name(backup_name);
+            fs::rename(path, &backup)
+                .with_context(|| format!("Failed to move unreadable {} aside", path.display()))?;
+            warn!(
+                "{} could not be parsed ({parse_error}); moved it to {} and started a new one",
+                path.display(),
+                backup.display()
+            );
+            Ok(new_config())
+        }
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -135,12 +174,15 @@ impl IdfConfig {
     /// config.to_file("eim_idf.json", true)?;
     /// ```
     pub fn to_file<P: AsRef<Path>>(&mut self, path: P, pretty: bool, append: bool) -> Result<()> {
-        // Create parent directories if they don't exist
-        ensure_path(path.as_ref().parent().unwrap().to_str().unwrap())?;
+        let path = path.as_ref();
+        let _lock = lock_config(path)?;
+        self.write_locked(path, pretty, append)
+    }
 
-        if path.as_ref().exists() && append {
+    fn write_locked(&mut self, path: &Path, pretty: bool, append: bool) -> Result<()> {
+        if path.exists() && append {
             debug!("Config file already exists, appending to it");
-            let existing_config = IdfConfig::from_file(path.as_ref())?;
+            let existing_config = IdfConfig::from_file(path)?;
             let existing_version = existing_config.idf_installed;
 
             let new_identities = self
@@ -219,14 +261,7 @@ impl IdfConfig {
         }
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        let mut file: fs::File = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)?;
-
-        file.write_all(json_string.as_bytes())
-            .with_context(|| anyhow!("writing to file eim_idf.json failed"))
+        file_lock::write_atomic(path, json_string.as_bytes())
     }
 
     /// Reads and parses an IDF configuration from a file.
@@ -410,15 +445,52 @@ impl IdfConfig {
             .collect()
     }
 
+    /// Reads the configuration file, runs `change` under the file lock, and writes back on `Ok`.
+    pub fn update_file<P: AsRef<Path>, T>(
+        path: P,
+        pretty: bool,
+        change: impl FnOnce(&mut IdfConfig) -> Result<T>,
+    ) -> Result<T> {
+        let path = path.as_ref();
+        Self::update_locked(path, pretty, || IdfConfig::from_file(path), change)
+    }
+
+    /// Like [`IdfConfig::update_file`], but starts from `new_config()` when the file is
+    /// missing. A file that cannot be parsed is kept as `<name>.corrupt`; other read errors
+    /// are returned.
+    pub fn update_file_or_new<P: AsRef<Path>, T>(
+        path: P,
+        pretty: bool,
+        new_config: impl FnOnce() -> IdfConfig,
+        change: impl FnOnce(&mut IdfConfig) -> Result<T>,
+    ) -> Result<T> {
+        let path = path.as_ref();
+        Self::update_locked(path, pretty, || load_or_new(path, new_config), change)
+    }
+
+    fn update_locked<T>(
+        path: &Path,
+        pretty: bool,
+        load: impl FnOnce() -> Result<IdfConfig>,
+        change: impl FnOnce(&mut IdfConfig) -> Result<T>,
+    ) -> Result<T> {
+        let _lock = lock_config(path)?;
+        let mut config = load()?;
+        let result = change(&mut config)?;
+        config.write_locked(path, pretty, false)?;
+        Ok(result)
+    }
+
     /// Convenience: reads the config file, updates a status, and writes it back.
     pub fn update_status_in_file<P: AsRef<Path>>(
         config_path: P,
         identifier: &str,
         status: InstallationStatus,
     ) -> Result<()> {
-        let mut config = IdfConfig::from_file(config_path.as_ref())?;
-        config.update_installation_status(identifier, status);
-        config.to_file(config_path, true, false)
+        Self::update_file(config_path, true, |config| {
+            config.update_installation_status(identifier, status);
+            Ok(())
+        })
     }
 }
 
@@ -432,6 +504,7 @@ mod tests {
 
     use super::*;
     use std::fs;
+    use std::thread;
     use tempfile::tempdir;
 
     fn create_test_config() -> IdfConfig {
@@ -949,6 +1022,119 @@ mod tests {
             }
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_parallel_append_and_status_updates_preserve_valid_json() -> Result<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Barrier;
+
+        let dir = tempdir()?;
+        let config_path = dir.path().join(IDF_CONFIG_FILE_NAME);
+        create_test_config().to_file(&config_path, true, false)?;
+
+        let workers = 8usize;
+        let barrier = Barrier::new(workers + 1);
+        let stop_reader = AtomicBool::new(false);
+        let (path_ref, barrier_ref, stop_ref) = (&config_path, &barrier, &stop_reader);
+        thread::scope(|scope| -> Result<()> {
+            let reader = scope.spawn(move || -> Result<usize> {
+                barrier_ref.wait();
+                let mut reads = 0usize;
+                loop {
+                    assert!(IdfConfig::from_file(path_ref)?.idf_installed.len() >= 2);
+                    reads += 1;
+                    if stop_ref.load(Ordering::Relaxed) {
+                        return Ok(reads);
+                    }
+                }
+            });
+            let writers: Vec<_> = (0..workers)
+                .map(|i| {
+                    scope.spawn(move || -> Result<()> {
+                        let id = format!("esp-idf-worker-{i}");
+                        let mut cfg = create_test_config();
+                        cfg.idf_installed.truncate(1);
+                        let item = &mut cfg.idf_installed[0];
+                        item.id = id.clone();
+                        item.name = format!("ESP-IDF worker {i}");
+                        item.path = format!("/tmp/esp/worker-{i}/esp-idf");
+                        item.status = InstallationStatus::InProgress;
+                        cfg.idf_selected_id = id.clone();
+                        barrier_ref.wait();
+                        cfg.to_file(path_ref, true, true)?;
+                        IdfConfig::update_status_in_file(path_ref, &id, Finished)
+                    })
+                })
+                .collect();
+            for handle in writers {
+                handle.join().unwrap()?;
+            }
+            stop_ref.store(true, Ordering::Relaxed);
+            assert!(reader.join().unwrap()? > 0);
+            Ok(())
+        })?;
+
+        let final_config = IdfConfig::from_file(&config_path)?;
+        assert_eq!(final_config.idf_installed.len(), 2 + workers);
+        assert!(final_config
+            .idf_installed
+            .iter()
+            .all(|item| item.status == Finished));
+        let leftover_temp_files = fs::read_dir(dir.path())?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftover_temp_files, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_file_or_new_creates_missing_file_and_directory() -> Result<()> {
+        let dir = tempdir()?;
+        let config_path = dir.path().join("nested").join(IDF_CONFIG_FILE_NAME);
+
+        let count = IdfConfig::update_file_or_new(&config_path, true, create_test_config, |c| {
+            c.idf_installed.truncate(1);
+            Ok(c.idf_installed.len())
+        })?;
+        assert_eq!(count, 1);
+        assert_eq!(IdfConfig::from_file(&config_path)?.idf_installed.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_file_or_new_keeps_corrupt_file_as_backup() -> Result<()> {
+        let dir = tempdir()?;
+        let config_path = dir.path().join(IDF_CONFIG_FILE_NAME);
+        fs::write(&config_path, "{ not json")?;
+
+        IdfConfig::update_file_or_new(&config_path, true, create_test_config, |_| Ok(()))?;
+
+        let backup = dir.path().join(format!("{IDF_CONFIG_FILE_NAME}.corrupt"));
+        assert_eq!(fs::read_to_string(backup)?, "{ not json");
+        let ids = |config: IdfConfig| -> Vec<String> {
+            config.idf_installed.into_iter().map(|i| i.id).collect()
+        };
+        assert_eq!(
+            ids(IdfConfig::from_file(&config_path)?),
+            ids(create_test_config())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_file_or_new_returns_read_errors_without_writing() -> Result<()> {
+        let dir = tempdir()?;
+        let config_path = dir.path().join(IDF_CONFIG_FILE_NAME);
+        fs::create_dir(&config_path)?;
+
+        let result =
+            IdfConfig::update_file_or_new(&config_path, true, create_test_config, |_| Ok(()));
+
+        assert!(result.is_err());
+        assert!(config_path.is_dir());
         Ok(())
     }
 }
