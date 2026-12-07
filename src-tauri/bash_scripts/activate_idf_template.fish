@@ -284,6 +284,6 @@ end
 # Sync component registry in background (disowned: no job notices, output discarded, failures ignored)
 # Set EIM_SKIP_REGISTRY_SYNC to any non-empty value to disable.
 if test -z "$EIM_SKIP_REGISTRY_SYNC"; and command -q compote
-    compote registry sync </dev/null >/dev/null 2>&1 &
+    compote registry sync --resolution=latest --recursive --project-dir "$IDF_PATH" "$IDF_TOOLS_PATH" </dev/null >/dev/null 2>&1 &
     disown 2>/dev/null
 end

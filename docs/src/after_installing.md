@@ -18,7 +18,13 @@ If you've installed multiple versions of ESP-IDF, there will be separate scripts
 
 ## Component Mirror Sync on Activation
 
-Every time you activate an ESP-IDF environment, whether by sourcing the activation script, clicking the **IDF\_PowerShell** desktop icon, or calling the CMD profile, the script starts `compote registry sync` in the background as its last step. This keeps the local component mirror (the one `IDF_COMPONENT_LOCAL_STORAGE_URL` points to) up to date with the ESP Component Registry, so `idf.py` can resolve components from local storage instead of downloading them on every build.
+Every time you activate an ESP-IDF environment, whether by sourcing the activation script, clicking the **IDF\_PowerShell** desktop icon, or calling the CMD profile, the script starts the following command in the background as its last step:
+
+```bash
+compote registry sync --resolution=latest --recursive --project-dir "$IDF_PATH" "$IDF_TOOLS_PATH"
+```
+
+This keeps the local component mirror (the one `IDF_COMPONENT_LOCAL_STORAGE_URL` points to, which is `IDF_TOOLS_PATH`) up to date with the ESP Component Registry, so `idf.py` can resolve components from local storage instead of downloading them on every build. The command uses the ESP-IDF tree in `IDF_PATH` as the project to resolve dependencies for. It pulls in the latest matching versions (`--resolution=latest`) along with their transitive dependencies (`--recursive`).
 
 The sync never blocks or bothers you:
 
@@ -27,7 +33,7 @@ The sync never blocks or bothers you:
 - If it fails (for example, you're offline or the registry can't be reached), the failure is ignored and the environment works as usual with the mirror's current contents.
 - If `compote` isn't on `PATH` after the Python environment is activated, the step is skipped.
 
-The installer runs the same sync once at install time, unless you pass `--skip-components-download` (see [CLI Commands](./cli_commands.md#install-command)).
+The installer runs a similar sync once at install time, unless you pass `--skip-components-download` (see [CLI Commands](./cli_commands.md#install-command)).
 
 ### Disabling the sync
 
