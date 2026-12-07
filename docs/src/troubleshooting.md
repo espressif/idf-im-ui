@@ -103,7 +103,7 @@ eim install --skip-prerequisites-check true
 
 ## Python
 
-Supported interpreters for a normal install are Python **3.10, 3.11, 3.12, 3.13, 3.14, and 3.15** (`>= 3.10.0` and `< 3.16.0`). Offline archives ship wheels for **3.11 to 3.15** on Linux, macOS, and Windows. See [Offline archive](#eim-e701).
+Supported interpreters for a normal install are Python **3.10, 3.11, 3.12, 3.13, 3.14, and 3.15** (`>= 3.10.0` and `< 3.16.0`). Offline archives ship wheels for **3.10 to 3.15** on Linux, macOS, and Windows. On Windows the wheels are 64-bit (x64) only, so a 32-bit Python does not work. See [Offline archive](#eim-e701).
 
 ### EIM-E201: Python sanity check failed {#eim-e201}
 
@@ -111,9 +111,9 @@ Supported interpreters for a normal install are Python **3.10, 3.11, 3.12, 3.13,
 
 Each failed check is a `[FAIL]` line followed by `Hint:`.
 
-**Why:** The selected Python is missing, too old, too new, or lacks pip, venv, the standard library, or ctypes. On Windows the Microsoft Store alias also fails this check. A failed `[FAIL] SSL/HTTPS` line is [EIM-E206](#eim-e206).
+**Why:** The selected Python is missing, too old, too new, or lacks pip, venv, the standard library, or ctypes. On Windows the Microsoft Store alias also fails this check, and so does a 32-bit Python (`[FAIL] Python Architecture (64-bit)`). A failed `[FAIL] SSL/HTTPS` line is [EIM-E206](#eim-e206).
 
-**What to do:** Follow the `Hint:` line for each `[FAIL]`. Install Python 3.10 to 3.15 from [python.org](https://www.python.org/downloads/) when the hint says to reinstall.
+**What to do:** Follow the `Hint:` line for each `[FAIL]`. Install Python 3.10 to 3.15 from [python.org](https://www.python.org/downloads/) when the hint says to reinstall. On Windows, install the 64-bit (x64) build, or uninstall the 32-bit Python so EIM installs its own. Without the architecture check, a 32-bit Python on 64-bit Windows fails later in [EIM-E203](#eim-e203) with `Cannot install cryptography because these package versions have conflicting dependencies`, because no bundled or published wheel matches it.
 
 On macOS, a GUI launch does not load your shell `PATH`. Finder starts EIM from `launchd`, which does not read `.zprofile` or `.zshrc`, so the GUI can see `/usr/bin/python3` (often 3.9) while a terminal sees Homebrew (`/opt/homebrew/bin` or `/usr/local/bin`) or MacPorts (`/opt/local/bin`). Compare `which python3` in the terminal with the version EIM reports. Start the GUI from that terminal with `eim gui`, or install Python from python.org so GUI launches can see it.
 
@@ -163,7 +163,7 @@ The activation scripts then pin that interpreter.
 
 **What you see:** `Could not find wheels for Python` or `No compatible wheel directory found for Python`
 
-**Why:** The offline archive has no `wheels_py*` directory for the Python that was detected. Published archives include wheels for Python 3.11, 3.12, 3.13, 3.14, and 3.15. They are built only for Windows x64, macOS (x64 and arm64), and Linux (x64 and arm64). On any other platform, such as Windows on ARM, no archive has wheels for you.
+**Why:** The offline archive has no `wheels_py*` directory for the Python that was detected. Published archives include wheels for Python 3.10, 3.11, 3.12, 3.13, 3.14, and 3.15. They are built only for Windows x64, macOS (x64 and arm64), and Linux (x64 and arm64). On any other platform, such as Windows on ARM, no archive has wheels for you.
 
 **What to do:** Check that your OS and CPU are supported. Windows on ARM is not, see the [FAQ](./faq.md#does-eim-support-windows-on-arm). On a supported platform, install one of those Python versions and rerun against the same `.zst`, or rebuild the archive with the offline archive builder so it contains wheels for the version you need.
 
@@ -405,7 +405,7 @@ Unzip the downloaded `.zip`, but pass the `.zst` inside it to EIM as it is.
 eim install --use-local-archive /path/to/archive.zst
 ```
 
-On Windows the offline installer can install Git and Python from the archive. That step always runs, and `--skip-prerequisites-check` does not skip it. On Linux and macOS those prerequisites must already be installed ([EIM-E101](#eim-e101)). Python for the wheels must be 3.11 to 3.15 ([EIM-E205](#eim-e205)).
+On Windows the offline installer can install Git and Python from the archive. That step always runs, and `--skip-prerequisites-check` does not skip it. On Linux and macOS those prerequisites must already be installed ([EIM-E101](#eim-e101)). Python for the wheels must be 3.10 to 3.15 ([EIM-E205](#eim-e205)), and 64-bit on Windows ([EIM-E201](#eim-e201)).
 
 **Not this one?**
 

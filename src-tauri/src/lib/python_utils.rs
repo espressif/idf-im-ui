@@ -42,6 +42,7 @@ use crate::{
 pub enum SanityCheck {
     AppExecutionAlias,
     PythonVersion,
+    Architecture,
     Pip,
     Venv,
     StdLib,
@@ -54,6 +55,7 @@ impl SanityCheck {
         match self {
             SanityCheck::AppExecutionAlias => "app_alias",
             SanityCheck::PythonVersion => "version",
+            SanityCheck::Architecture => "arch",
             SanityCheck::Pip => "pip",
             SanityCheck::Venv => "venv",
             SanityCheck::StdLib => "stdlib",
@@ -123,7 +125,13 @@ pub fn run_python_script_from_file(
             match std::env::consts::OS {
                 "windows" => executor.execute_with_env(
                     &powershell,
-                    &["-NoProfile", "-Command", python_cmd, path, args.unwrap_or("")],
+                    &[
+                        "-NoProfile",
+                        "-Command",
+                        python_cmd,
+                        path,
+                        args.unwrap_or(""),
+                    ],
                     envs_str,
                 ),
                 _ => executor.execute_with_env("bash", &["-c", &callable], envs_str),
@@ -132,7 +140,13 @@ pub fn run_python_script_from_file(
         None => match std::env::consts::OS {
             "windows" => executor.execute(
                 &powershell,
-                &["-NoProfile", "-Command", python_cmd, path, args.unwrap_or("")],
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    python_cmd,
+                    path,
+                    args.unwrap_or(""),
+                ],
             ),
             _ => executor.execute("bash", &["-c", &callable]),
         },
@@ -1109,6 +1123,12 @@ pub fn python_sanity_check(
     }
     results.push(version_result);
 
+    // ── 1b. Interpreter bitness (Windows only) ───────────────────────
+    // 32-bit Linux builds are supported, and 32-bit Python is legitimate there.
+    if std::env::consts::OS == "windows" {
+        results.push(check_python_bitness(py));
+    }
+
     // ── 2. pip ───────────────────────────────────────────────────────
     let pip_output = command_executor::execute_command_direct(py, &["-m", "pip", "--version"]);
     results.push(GenericCheckResult::from_command_output(
@@ -1199,6 +1219,57 @@ pub fn python_sanity_check(
     results
 }
 
+/// Checks that the interpreter has the same pointer width as this EIM build.
+///
+/// Only called on Windows: offline archives and Espressif's package index only
+/// ship wheels for the 64-bit interpreter (`win_amd64`), so a 32-bit Python on
+/// 64-bit Windows passes every other check and then fails in pip with an opaque
+/// "conflicting dependencies" error.
+fn check_python_bitness(py: &str) -> GenericCheckResult<SanityCheck> {
+    let expected_bits = usize::BITS;
+    let out = match command_executor::execute_command_direct(
+        py,
+        &["-c", "import struct; print(struct.calcsize('P') * 8)"],
+    ) {
+        Ok(out) if out.status.success() => out,
+        Ok(out) => {
+            return GenericCheckResult {
+                check: SanityCheck::Architecture,
+                passed: false,
+                message: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            }
+        }
+        Err(e) => {
+            return GenericCheckResult {
+                check: SanityCheck::Architecture,
+                passed: false,
+                message: e.to_string(),
+            }
+        }
+    };
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    match text.parse::<u32>() {
+        Ok(bits) if bits == expected_bits => GenericCheckResult {
+            check: SanityCheck::Architecture,
+            passed: true,
+            message: format!("{}-bit Python", bits),
+        },
+        Ok(bits) => GenericCheckResult {
+            check: SanityCheck::Architecture,
+            passed: false,
+            message: format!(
+                "{}-bit Python found, but {}-bit Python is required",
+                bits, expected_bits
+            ),
+        },
+        Err(_) => GenericCheckResult {
+            check: SanityCheck::Architecture,
+            passed: false,
+            message: format!("Could not determine Python bitness: {}", text),
+        },
+    }
+}
+
 fn check_python_version(py: &str) -> GenericCheckResult<SanityCheck> {
     // 1. Run command - early return on failure
     let out = match command_executor::execute_command_direct(py, &["--version"]) {
@@ -1258,18 +1329,19 @@ fn check_python_version(py: &str) -> GenericCheckResult<SanityCheck> {
     }
 }
 
-/// Returns the first real (non-alias) executable for `name` on the system PATH.
+/// Returns every real (non-alias) executable for `name` on the system PATH, in PATH order.
 ///
 /// On Windows, runs `where.exe` and skips any App Execution Alias stubs.
-/// On other platforms, always returns `None` (aliases don't exist there).
-pub fn where_non_alias(name: &str) -> Option<PathBuf> {
+/// On other platforms, always returns an empty list (aliases don't exist there).
+pub fn where_all_non_alias(name: &str) -> Vec<PathBuf> {
     match std::env::consts::OS {
         "windows" => {
             let output = match command_executor::execute_command_direct("where", &[name]) {
                 Ok(o) if o.status.success() => o,
-                _ => return None,
+                _ => return Vec::new(),
             };
             let stdout = String::from_utf8_lossy(&output.stdout);
+            let mut found = Vec::new();
             for line in stdout.lines() {
                 let candidate = PathBuf::from(line.trim());
                 if !candidate.exists() {
@@ -1279,12 +1351,19 @@ pub fn where_non_alias(name: &str) -> Option<PathBuf> {
                     info!("Skipping App Execution Alias: {}", candidate.display());
                     continue;
                 }
-                return Some(candidate);
+                found.push(candidate);
             }
-            None
+            found
         }
-        _ => None,
+        _ => Vec::new(),
     }
+}
+
+/// Returns the first real (non-alias) executable for `name` on the system PATH.
+///
+/// See [`where_all_non_alias`].
+pub fn where_non_alias(name: &str) -> Option<PathBuf> {
+    where_all_non_alias(name).into_iter().next()
 }
 
 /// Detects the best available Python 3 interpreter on the system.
@@ -1304,11 +1383,20 @@ pub fn where_non_alias(name: &str) -> Option<PathBuf> {
 /// Returns the command/path string for the first working Python 3 it finds.
 pub fn detect_default_python() -> Result<String> {
     let candidates: Vec<String> = match std::env::consts::OS {
-        "windows" => ["python3", "python", "python3.exe", "python.exe"]
-            .iter()
-            .filter_map(|name| where_non_alias(name))
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect(),
+        "windows" => {
+            // Examine every PATH match, not just the first per name: an unusable
+            // (e.g. 32-bit) install earlier on PATH must not hide a usable one.
+            let mut c: Vec<String> = Vec::new();
+            for name in ["python3", "python", "python3.exe", "python.exe"] {
+                for p in where_all_non_alias(name) {
+                    let p = p.to_string_lossy().into_owned();
+                    if !c.contains(&p) {
+                        c.push(p);
+                    }
+                }
+            }
+            c
+        }
         "macos" => {
             let homebrew_prefixes = ["/opt/homebrew", "/usr/local"];
             let mut c = vec!["python3".to_string()]; // PATH first
@@ -1328,7 +1416,12 @@ pub fn detect_default_python() -> Result<String> {
 
     candidates
         .into_iter()
-        .find(|cand| check_python_version(cand).passed)
+        .find(|cand| {
+            check_python_version(cand).passed
+                // Windows wheels are 64-bit only, so a 32-bit Python is not usable
+                // and must not shadow (or suppress the install of) a 64-bit one.
+                && (std::env::consts::OS != "windows" || check_python_bitness(cand).passed)
+        })
         .inspect(|cand| info!("Found working Python 3: {}", cand))
         .ok_or_else(|| anyhow!("No working Python 3 found"))
 }

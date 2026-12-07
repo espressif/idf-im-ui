@@ -65,6 +65,9 @@ python.sanitycheck.fail_but_will_install:
 python.sanitycheck.check.version:
   en: Python Version
   cn: Python 版本
+python.sanitycheck.check.arch:
+  en: Python Architecture (64-bit)
+  cn: Python 架构 (64 位)
 python.sanitycheck.check.pip:
   en: pip
   cn: pip
@@ -89,6 +92,9 @@ python.sanitycheck.hint.app_alias:
 python.sanitycheck.hint.version:
   en: "Install a supported Python version (3.10 to 3.15) from https://www.python.org/downloads/\nDocs: https://docs.espressif.com/projects/idf-im-ui/en/latest/troubleshooting.html#eim-e201"
   cn: "请从 https://www.python.org/downloads/ 安装受支持的 Python 版本 (3.10 到 3.15)\nDocs: https://docs.espressif.com/projects/idf-im-ui/en/latest/troubleshooting.html#eim-e201"
+python.sanitycheck.hint.arch:
+  en: "EIM and its Python packages require a 64-bit Python, but the detected Python is not 64-bit (for example a 32-bit Python on 64-bit Windows). Install the 64-bit (x64) Python from https://www.python.org/downloads/, or let EIM install its own Python."
+  cn: "EIM 及其 Python 软件包需要 64 位 Python，但检测到的 Python 不是 64 位（例如 64 位 Windows 上的 32 位 Python）。请从 https://www.python.org/downloads/ 安装 64 位 (x64) Python，或让 EIM 安装自带的 Python。"
 python.sanitycheck.hint.pip:
   en: "Ensure pip is installed. Try running: python3 -m ensurepip --upgrade"
   cn: "请确保已安装 pip。尝试运行：python3 -m ensurepip --upgrade"
