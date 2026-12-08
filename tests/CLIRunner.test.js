@@ -44,6 +44,7 @@ import {
   TOOLSMIRRORS,
   PYPIMIRRORS,
   IDFDefaultVersion,
+  IDFWizardDefaultVersion,
   EIMCLIVersion,
   pathToEIMCLI,
   INSTALLFOLDER,
@@ -121,7 +122,9 @@ function testRun(jsonScript) {
         runInstallVerification({
           id: `${test.id}2`,
           installFolder: INSTALLFOLDER,
-          idfList: [IDFDefaultVersion],
+          // The wizard test accepts the pre-selected version (first one offered),
+          // which may be a pre-release.
+          idfList: [IDFWizardDefaultVersion],
           toolsFolder: TOOLSFOLDER,
         });
 
