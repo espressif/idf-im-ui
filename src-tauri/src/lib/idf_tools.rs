@@ -275,12 +275,12 @@ pub fn filter_tools_by_target(tools: Vec<Tool>, target: &[String]) -> Vec<Tool> 
     tools
         .into_iter()
         .filter(|tool| {
-            if target.contains(&"all".to_string()) {
+            if target.iter().any(|t| t == "all") {
                 return true;
             }
             if let Some(supported_targets) = &tool.supported_targets {
                 target.iter().any(|t| supported_targets.contains(t))
-                    || supported_targets.contains(&"all".to_string())
+                    || supported_targets.iter().any(|t| t == "all")
             } else {
                 true
             }

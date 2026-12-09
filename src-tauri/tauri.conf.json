@@ -74,7 +74,7 @@
           "glib2",
           "pixman",
           "SDL2",
-          "libslirp"
+          "libslirp.so.0()(64bit)"
         ]
       }
     },

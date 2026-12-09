@@ -197,7 +197,7 @@ pub async fn get_idf_versions(app_handle: AppHandle, include_unstable: bool) -> 
                 return false;
             }
             // Filter by target if specified
-            if !targets_vec.is_empty() && !targets_vec.contains(&"all".to_string()) {
+            if !targets_vec.is_empty() && !targets_vec.iter().any(|t| t == "all") {
                 return v
                     .supported_targets
                     .iter()
@@ -234,7 +234,7 @@ pub async fn get_idf_versions(app_handle: AppHandle, include_unstable: bool) -> 
       "end_of_life": false,
       "has_targets": true,
       "supported_targets": ["all"],
-      "selected": selected_versions.contains(&"master".to_string()),
+      "selected": selected_versions.iter().any(|v| v == "master"),
       "latest": false,
       "category": "development",
       "is_master": true

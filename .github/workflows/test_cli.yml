@@ -165,7 +165,13 @@ jobs:
             bash -c "
               set -e
               if command -v apt-get &>/dev/null; then
-                apt-get update && apt-get install -y curl ca-certificates tar gzip xz-utils build-essential python3
+                for i in 1 2 3 4 5; do
+                  apt-get -o Acquire::Retries=3 update && break
+                  [ \$i -eq 5 ] && exit 1
+                  echo \"apt-get update failed (attempt \$i), retrying in 30s...\"
+                  sleep 30
+                done
+                apt-get install -y curl ca-certificates tar gzip xz-utils build-essential python3
               elif command -v dnf &>/dev/null; then
                 dnf install -y curl ca-certificates tar gzip gcc-c++ make python3
               elif command -v pacman &>/dev/null; then
@@ -195,9 +201,20 @@ jobs:
             ${{ matrix.container || 'ubuntu:24.04' }} \
             sleep infinity
           docker start test-runner
+          # set -e: without it a failed apt/curl here went unnoticed and only
+          # surfaced later as 'npm: command not found'. apt-get update is retried
+          # because Ubuntu mirrors occasionally serve mid-sync indexes
+          # ('File has unexpected size ... Mirror sync in progress?').
           docker exec test-runner bash -c "
+            set -e
             if command -v apt-get &>/dev/null; then
-              apt-get update && apt-get install -y curl ca-certificates which
+              for i in 1 2 3 4 5; do
+                apt-get -o Acquire::Retries=3 update && break
+                [ \$i -eq 5 ] && exit 1
+                echo \"apt-get update failed (attempt \$i), retrying in 30s...\"
+                sleep 30
+              done
+              apt-get install -y curl ca-certificates which
             elif command -v dnf &>/dev/null; then
               dnf install -y curl ca-certificates which tar gzip
             elif command -v pacman &>/dev/null; then
