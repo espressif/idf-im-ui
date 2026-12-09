@@ -194,3 +194,22 @@ if ($_EimBinPath) {
         if ($LASTEXITCODE -eq 0) { Write-Host "eim select {{idf_version}}" }
     } catch {}
 }
+
+# Sync component registry in background (output discarded, failures ignored).
+# Set EIM_SKIP_REGISTRY_SYNC to any non-empty value to disable.
+$_CompoteCmd = if (-not $env:EIM_SKIP_REGISTRY_SYNC) { Get-Command compote -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 }
+if ($_CompoteCmd) {
+    try {
+        $_CompotePsi = New-Object System.Diagnostics.ProcessStartInfo
+        $_CompotePsi.FileName = $_CompoteCmd.Source
+        # A trailing '\' before the closing quote would escape it in Windows argv parsing.
+        # Double the whole trailing '\' run: 2n backslashes before a quote parse as n literal ones,
+        # so compote receives the path unchanged (C:\esp\tools\\ stays C:\esp\tools\\, C:\ stays C:\).
+        $_CompoteQuote = { param($p) "`"$($p -replace '(\\+)$', '$1$1')`"" }
+        $_CompotePsi.Arguments = "registry sync --resolution=latest --recursive --project-dir $(& $_CompoteQuote $env:IDF_PATH) $(& $_CompoteQuote $env:IDF_TOOLS_PATH)"
+        $_CompotePsi.UseShellExecute = $false
+        $_CompotePsi.CreateNoWindow = $true
+        [System.Diagnostics.Process]::Start($_CompotePsi) | Out-Null
+    } catch {}
+}
+Remove-Variable _CompoteCmd, _CompotePsi, _CompoteQuote -ErrorAction SilentlyContinue

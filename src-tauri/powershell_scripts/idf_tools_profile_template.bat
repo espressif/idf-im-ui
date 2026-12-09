@@ -82,6 +82,30 @@ if defined _EimBinPath (
     call %_EimBinPath% select "{{idf_version}}" 2>nul
 )
 
+REM Sync component registry in background (no window, output discarded, failures ignored)
+REM Set EIM_SKIP_REGISTRY_SYNC to any non-empty value to disable.
+REM Windows argv parsing reads \" as an escaped quote, so a quoted path ending in '\' breaks.
+REM Double the whole trailing '\' run: 2n backslashes before a quote parse as n literal ones,
+REM so compote receives the path unchanged (C:\esp\tools\\ stays C:\esp\tools\\, C:\ stays C:\).
+REM Each loop pass moves one trailing '\' into a suffix as '\\'; the line is re-parsed on every
+REM goto, so %%var%% sees the updated values. Done outside the if-block below for the same reason.
+set "_EimSyncIdfPath=%IDF_PATH%"
+set "_EimSyncBs="
+:_eim_sync_idf_bs
+if "%_EimSyncIdfPath:~-1%"=="\" (set "_EimSyncIdfPath=%_EimSyncIdfPath:~0,-1%" & set "_EimSyncBs=%_EimSyncBs%\\" & goto :_eim_sync_idf_bs)
+set "_EimSyncIdfPath=%_EimSyncIdfPath%%_EimSyncBs%"
+set "_EimSyncToolsPath=%IDF_TOOLS_PATH%"
+set "_EimSyncBs="
+:_eim_sync_tools_bs
+if "%_EimSyncToolsPath:~-1%"=="\" (set "_EimSyncToolsPath=%_EimSyncToolsPath:~0,-1%" & set "_EimSyncBs=%_EimSyncBs%\\" & goto :_eim_sync_tools_bs)
+set "_EimSyncToolsPath=%_EimSyncToolsPath%%_EimSyncBs%"
+set _EimSyncBs=
+if not defined EIM_SKIP_REGISTRY_SYNC (
+    where compote >nul 2>&1 && start "" /B compote registry sync --resolution=latest --recursive --project-dir "%_EimSyncIdfPath%" "%_EimSyncToolsPath%" >nul 2>&1
+)
+set _EimSyncIdfPath=
+set _EimSyncToolsPath=
+
 goto :end
 
 :print_env
