@@ -260,6 +260,9 @@ end
 
 # Main execution
 add_env_variable
+if functions -q deactivate
+    deactivate
+end
 add_to_path
 
 # Activate virtual environment (use IDF_PYTHON_ENV_PATH if set, otherwise default)

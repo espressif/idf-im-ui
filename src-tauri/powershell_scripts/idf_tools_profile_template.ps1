@@ -120,6 +120,10 @@ $env_var_pairs.GetEnumerator() | ForEach-Object {
     Set-Item -Path "env:$($_.Key)" -Value $_.Value
 }
 
+if (Get-Command deactivate -CommandType Function -ErrorAction SilentlyContinue) {
+    deactivate
+}
+
 # Set system path
 $env:PATH = "{{add_paths_extras}};$env:PATH"
 
