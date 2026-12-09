@@ -245,10 +245,9 @@ pub fn python_sanity_check(app_handle: AppHandle, python: Option<&str>) -> Vec<C
         .collect()
 }
 
-/// Installs Python (non-blocking - runs in tokio background task)
-#[tauri::command]
-pub fn python_install(app_handle: AppHandle) -> bool {
-    let settings = match get_settings_non_blocking(&app_handle) {
+/// Resolves the tools directory and the Python package name to install.
+fn python_install_params(app_handle: &AppHandle) -> Option<(PathBuf, String)> {
+    let settings = match get_settings_non_blocking(app_handle) {
         Ok(settings) => settings,
         Err(err) => {
             let error_msg = t!(
@@ -256,9 +255,9 @@ pub fn python_install(app_handle: AppHandle) -> bool {
                 error = err.to_string()
             )
             .to_string();
-            send_message(&app_handle, error_msg.clone(), "error".to_string());
+            send_message(app_handle, error_msg.clone(), "error".to_string());
             error!("{}", error_msg);
-            return false;
+            return None;
         }
     };
     let tool_install_directory = PathBuf::from(
@@ -271,40 +270,81 @@ pub fn python_install(app_handle: AppHandle) -> bool {
         .python_version_override
         .clone()
         .unwrap_or_else(|| idf_im_lib::system_dependencies::PYTHON_NAME_TO_INSTALL.to_string());
-    let app_handle_clone = app_handle.clone();
+    Some((tool_install_directory, python_version))
+}
+
+/// Installs Python and waits for the installation to finish, emitting
+/// `python-install-complete` when done.
+///
+/// Returns the path of the installed interpreter (`<tools>/python/python.exe`)
+/// on success. Callers that need to verify the new interpreter must use this
+/// path explicitly: it is not on `PATH`, so a `PATH`-based lookup would not see
+/// it (and could still select an older, unsuitable Python that is).
+async fn run_python_install(
+    app_handle: &AppHandle,
+    tool_install_directory: PathBuf,
+    python_version: String,
+) -> Option<String> {
+    match idf_im_lib::system_dependencies::install_prerequisites(
+        vec![python_version],
+        tool_install_directory.clone(),
+    )
+    .await
+    {
+        Ok(_) => {
+            let _ = app_handle.emit(
+                "python-install-complete",
+                json!({
+                    "success": true
+                }),
+            );
+            Some(
+                tool_install_directory
+                    .join("python")
+                    .join("python.exe")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+        }
+        Err(err) => {
+            let error_msg = t!(
+                "gui.system_dependencies.error_installing_python",
+                error = err.to_string()
+            )
+            .to_string();
+            send_message(app_handle, error_msg.clone(), "error".to_string());
+            error!("{}", error_msg);
+            let _ = app_handle.emit(
+                "python-install-complete",
+                json!({
+                    "success": false,
+                    "error": err.to_string()
+                }),
+            );
+            None
+        }
+    }
+}
+
+/// Installs Python and waits until it is finished (Windows).
+///
+/// Returns the path of the installed interpreter, or `None` if the install
+/// failed. Unlike [`python_install`], this does not return before the install
+/// has completed.
+pub async fn python_install_and_wait(app_handle: &AppHandle) -> Option<String> {
+    let (tool_install_directory, python_version) = python_install_params(app_handle)?;
+    run_python_install(app_handle, tool_install_directory, python_version).await
+}
+
+/// Installs Python (non-blocking - runs in tokio background task)
+#[tauri::command]
+pub fn python_install(app_handle: AppHandle) -> bool {
+    let Some((tool_install_directory, python_version)) = python_install_params(&app_handle) else {
+        return false;
+    };
 
     tokio::spawn(async move {
-        match idf_im_lib::system_dependencies::install_prerequisites(
-            vec![python_version],
-            tool_install_directory,
-        )
-        .await
-        {
-            Ok(_) => {
-                let _ = app_handle_clone.emit(
-                    "python-install-complete",
-                    json!({
-                        "success": true
-                    }),
-                );
-            }
-            Err(err) => {
-                let error_msg = t!(
-                    "gui.system_dependencies.error_installing_python",
-                    error = err.to_string()
-                )
-                .to_string();
-                send_message(&app_handle_clone, error_msg.clone(), "error".to_string());
-                error!("{}", error_msg);
-                let _ = app_handle_clone.emit(
-                    "python-install-complete",
-                    json!({
-                        "success": false,
-                        "error": err.to_string()
-                    }),
-                );
-            }
-        }
+        run_python_install(&app_handle, tool_install_directory, python_version).await;
     });
 
     // Return immediately - installation runs in background

@@ -714,7 +714,7 @@ struct Args {
     python_version: Option<String>,
 
     /// Python versions to download wheels for (comma-separated, e.g., "3.10,3.11,3.12")
-    /// If not specified, uses all supported versions for POSIX systems, single version for Windows
+    /// If not specified, uses all supported versions on every platform
     #[arg(long, value_delimiter = ',')]
     wheel_python_versions: Option<Vec<String>>,
 

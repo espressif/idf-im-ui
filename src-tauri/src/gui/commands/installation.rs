@@ -56,7 +56,7 @@ use idf_im_lib::settings::Settings;
 use idf_im_lib::system_dependencies;
 
 use super::{
-    prerequisites::{install_prerequisites, python_install, python_sanity_check},
+    prerequisites::{install_prerequisites, python_install_and_wait, python_sanity_check},
     settings,
 };
 
@@ -1582,7 +1582,8 @@ async fn run_simple_setup(app_handle: tauri::AppHandle) -> Result<(), String> {
             },
         );
 
-        if !python_install(app_handle.clone()) {
+        let installed_python = python_install_and_wait(&app_handle).await;
+        let Some(installed_python) = installed_python else {
             emit_installation_event(
                 &app_handle,
                 InstallationProgress {
@@ -1601,9 +1602,9 @@ async fn run_simple_setup(app_handle: tauri::AppHandle) -> Result<(), String> {
                 "automatic python install failed",
             );
             return Err(rust_i18n::t!("gui.simple_setup.python_failed").to_string());
-        }
+        };
 
-        python_check_results = python_sanity_check(app_handle.clone(), None);
+        python_check_results = python_sanity_check(app_handle.clone(), Some(&installed_python));
         python_found = python_check_results.iter().all(|check| check.passed);
     }
 

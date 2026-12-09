@@ -11,6 +11,9 @@ import path from "path";
 
 // Define default values for offline tests
 let IDFDefaultVersion = "v5.5.1";
+// Version the interactive CLI wizard pre-selects (first entry offered), which
+// can be a pre-release because the wizard also lists pre-releases.
+let IDFWizardDefaultVersion = IDFDefaultVersion;
 let IDFPreviousStable = "v5.4.4";
 let IDFPreviousPreviousStable = "v5.3.4";
 let IDFOldStable = "v5.2.6";
@@ -62,6 +65,18 @@ try {
           (version) => version.old !== true && version.pre_release !== true && version.name !== 'latest'
         )?.name || IDFDefaultVersion;
       logger.info(`IDF Default Version set to: ${IDFDefaultVersion}`);
+
+      // The interactive wizard offers pre-releases too and pre-selects the
+      // first entry in the order of idf_versions.json, using the same filter as
+      // the installer (skip old, end-of-life and "latest").
+      IDFWizardDefaultVersion =
+        idfVersions.find(
+          (version) =>
+            version.old !== true &&
+            version.end_of_life !== true &&
+            version.name !== "latest",
+        )?.name || IDFDefaultVersion;
+      logger.info(`IDF Wizard Default Version set to: ${IDFWizardDefaultVersion}`);
 
       const validIdfVersions = idfVersions.filter(
         (v) => v.old !== true && v.name !== "latest",
@@ -213,6 +228,7 @@ export {
   TOOLSMIRRORS,
   PYPIMIRRORS,
   IDFDefaultVersion,
+  IDFWizardDefaultVersion,
   IDFPreviousStable,
   IDFPreviousPreviousStable,
   IDFOldStable,
