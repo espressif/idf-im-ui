@@ -10,7 +10,9 @@ The installer will first verify that all prerequisites are met.
 
 ## Select Installation Path
 
-The **Select Installation Path** step lets you choose the base directory where ESP-IDF and its tools will be installed. The default is `C:\esp` on Windows and `~/.espressif` on POSIX systems. Use the **Browse** button to pick a different location.
+The **Select Installation Path** step lets you choose the base directory where ESP-IDF and its tools will be installed. The default is `C:\esp` on Windows and `~/.espressif` on POSIX systems.
+
+When you select a parent folder with **Browse**, the wizard adds a `.espressif` subfolder to the displayed installation path. For example, choosing `D:\Work` displays `D:\Work\.espressif`. If you select a folder that the installer recognizes as an existing ESP-IDF checkout, the wizard keeps the selected path as-is. To enter an exact new path without adding `.espressif`, type it into the path field.
 
 > **Important:** If you select a path that already contains an existing ESP-IDF Git repository, the installer will use that repository directly and will not rewrite its contents.
 
