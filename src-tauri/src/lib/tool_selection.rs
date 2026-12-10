@@ -1,6 +1,7 @@
-use log::warn;
+use log::{debug, warn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::{
     git_tools::get_raw_file_url,
@@ -34,6 +35,7 @@ pub struct VersionToolsInfo {
 #[derive(Debug)]
 pub enum ToolSelectionError {
     HttpError(String),
+    IoError(String),
     JsonError(String),
     PlatformError(String),
 }
@@ -42,6 +44,7 @@ impl std::fmt::Display for ToolSelectionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ToolSelectionError::HttpError(e) => write!(f, "HTTP error: {}", e),
+            ToolSelectionError::IoError(e) => write!(f, "I/O error: {}", e),
             ToolSelectionError::JsonError(e) => write!(f, "JSON parsing error: {}", e),
             ToolSelectionError::PlatformError(e) => write!(f, "Platform error: {}", e),
         }
@@ -64,7 +67,57 @@ pub fn fetch_tools_file(url: &str) -> Result<ToolsFile, ToolSelectionError> {
         .text()
         .map_err(|e: reqwest::Error| ToolSelectionError::HttpError(e.to_string()))?;
 
-    let tools_file: ToolsFile = serde_json::from_str(&text)
+    parse_tools_file(&text)
+}
+
+/// Read tools.json from a local file, e.g. from an ESP-IDF checkout that already exists.
+///
+/// Prefer this over [`fetch_tools_file`] whenever the checkout is available: the remote file
+/// belongs to whatever version name the installation is keyed by (which, for an existing
+/// checkout, may be an unrelated release), while the local file describes the tools the
+/// checkout actually uses.
+pub fn read_tools_file(path: &Path) -> Result<ToolsFile, ToolSelectionError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| ToolSelectionError::IoError(format!("{}: {}", path.display(), e)))?;
+
+    parse_tools_file(&text)
+}
+
+/// Default location of tools.json inside an ESP-IDF checkout.
+pub const DEFAULT_TOOLS_JSON_LOCATION: &str = "tools/tools.json";
+
+/// Reads the tools of an ESP-IDF checkout that already exists, for tool selection.
+///
+/// When installing into an existing checkout, the selection has to be validated against the
+/// checkout's own tools.json: the remote file belongs to the version name the installation is
+/// keyed by, which for an existing checkout defaults to the latest release and can be unrelated
+/// to it, so anything the checkout has but that release lacks (e.g. a newly added tool) would
+/// be silently dropped from the selection.
+///
+/// `tools_json_file` is the tools.json location relative to the checkout
+/// ([`DEFAULT_TOOLS_JSON_LOCATION`] if `None`). Returns `None`, after a warning, if the file
+/// cannot be read, so that the caller can fall back to the remote file.
+pub fn read_local_tools_file(idf_path: &Path, tools_json_file: Option<&str>) -> Option<ToolsFile> {
+    let path = idf_path.join(tools_json_file.unwrap_or(DEFAULT_TOOLS_JSON_LOCATION));
+    match read_tools_file(&path) {
+        Ok(file) => {
+            debug!("Using tools from the local file {}", path.display());
+            Some(file)
+        }
+        Err(err) => {
+            warn!(
+                "Failed to read {}: {}. Falling back to the remote file.",
+                path.display(),
+                err
+            );
+            None
+        }
+    }
+}
+
+/// Parse tools.json content and apply the overrides for the current platform.
+fn parse_tools_file(text: &str) -> Result<ToolsFile, ToolSelectionError> {
+    let tools_file: ToolsFile = serde_json::from_str(text)
         .map_err(|e: serde_json::Error| ToolSelectionError::JsonError(e.to_string()))?;
 
     let platform = get_platform_identification().map_err(ToolSelectionError::PlatformError)?;
@@ -83,12 +136,7 @@ pub async fn fetch_tools_file_async(url: &str) -> Result<ToolsFile, ToolSelectio
         .await
         .map_err(|e: reqwest::Error| ToolSelectionError::HttpError(e.to_string()))?;
 
-    let tools_file: ToolsFile = serde_json::from_str(&text)
-        .map_err(|e: serde_json::Error| ToolSelectionError::JsonError(e.to_string()))?;
-
-    let platform = get_platform_identification().map_err(ToolSelectionError::PlatformError)?;
-
-    Ok(apply_platform_overrides(tools_file, &platform))
+    parse_tools_file(&text)
 }
 
 /// Convert Tool to ToolSelectionInfo for UI display
@@ -125,7 +173,7 @@ pub fn get_tools_for_selection(
 
     // Filter by target if specified
     if let Some(targets) = targets {
-        if !targets.is_empty() && !targets.contains(&"all".to_string()) {
+        if !targets.is_empty() && !targets.iter().any(|t| t == "all") {
             filtered_tools = filter_tools_by_target(filtered_tools, targets);
         }
     }
@@ -274,8 +322,55 @@ mod tests {
         let validated = validate_tool_selection(&selected, &available).unwrap();
 
         // Should include tool2 (selected) and tool1 (required)
-        assert!(validated.contains(&"tool1".to_string()));
-        assert!(validated.contains(&"tool2".to_string()));
-        assert!(!validated.contains(&"nonexistent".to_string()));
+        assert!(validated.iter().any(|t| t == "tool1"));
+        assert!(validated.iter().any(|t| t == "tool2"));
+        assert!(!validated.iter().any(|t| t == "nonexistent"));
+    }
+
+    #[test]
+    fn test_read_tools_file_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tools.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "version": 2,
+                "tools": [
+                    {
+                        "name": "esp-emu",
+                        "description": "Emulator for Espressif chips",
+                        "export_paths": [[""]],
+                        "export_vars": {},
+                        "info_url": "https://github.com/espressif/esp-emulator",
+                        "install": "on_request",
+                        "license": "Apache-2.0",
+                        "supported_targets": ["esp32c3"],
+                        "version_cmd": ["esp-emu", "--version"],
+                        "version_regex": "esp-emu ([0-9.]+)",
+                        "versions": [{
+                            "name": "1.2.0",
+                            "status": "recommended",
+                            "any": {
+                                "sha256": "560236344fd69dc8d74bc862c79aea01f7a69ac626ae3f54b1b0946bbce078c1",
+                                "size": 8126249,
+                                "url": "https://example.com/esp-emu-1.2.0.tar.gz"
+                            }
+                        }]
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let tools_file = read_tools_file(&path).unwrap();
+        let available = get_tools_for_selection(&tools_file, None).unwrap();
+        assert!(available.iter().any(|t| t.name == "esp-emu"));
+    }
+
+    #[test]
+    fn test_read_tools_file_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = read_tools_file(&dir.path().join("missing.json")).unwrap_err();
+        assert!(matches!(err, ToolSelectionError::IoError(_)));
     }
 }

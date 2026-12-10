@@ -11,10 +11,14 @@ use anyhow::{anyhow, Context, Result};
 use idf_im_lib::telemetry::{self, ErrorKind, FailureClass, FailureStage};
 use idf_im_lib::{
     add_path_to_path, ensure_path,
-    idf_features::{get_requirements_json_url, FeatureInfo, RequirementsMetadata},
+    idf_features::{
+        get_requirements_json_url, read_local_requirements, FeatureInfo, RequirementsMetadata,
+    },
     idf_tools,
     settings::Settings,
-    tool_selection::{fetch_tools_file_async, get_tools_for_selection, VersionToolsInfo},
+    tool_selection::{
+        fetch_tools_file_async, get_tools_for_selection, read_local_tools_file, VersionToolsInfo,
+    },
     DownloadProgress,
 };
 use log::{debug, error, info, warn};
@@ -787,6 +791,16 @@ pub async fn setup_tools(
     Ok((export_paths, export_vars))
 }
 
+/// Returns the path of the ESP-IDF checkout `version` installs into if that checkout already
+/// exists. Its own tools.json / requirements.json are then used for the selection lists instead
+/// of the remote files (see `read_local_tools_file` for why).
+fn existing_idf_path(settings: &Settings, version: &str) -> Option<PathBuf> {
+    match settings.get_version_paths(version) {
+        Ok(paths) if paths.using_existing_idf => Some(paths.idf_path),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 pub async fn get_features_list_all_versions(
     app_handle: AppHandle,
@@ -805,29 +819,35 @@ pub async fn get_features_list_all_versions(
     let mut result = Vec::new();
 
     for version in versions {
-        let req_url = get_requirements_json_url(
-            settings.repo_stub.clone().as_deref(),
-            &version,
-            settings.idf_mirror.clone().as_deref(),
-        );
+        let local_requirements =
+            existing_idf_path(&settings, &version).and_then(|p| read_local_requirements(&p));
+        let requirements_files = if let Some(local) = local_requirements {
+            local
+        } else {
+            let req_url = get_requirements_json_url(
+                settings.repo_stub.clone().as_deref(),
+                &version,
+                settings.idf_mirror.clone().as_deref(),
+            );
 
-        info!(
-            "Fetching requirements for version {} from: {}",
-            version, req_url
-        );
+            info!(
+                "Fetching requirements for version {} from: {}",
+                version, req_url
+            );
 
-        let requirements_files = match RequirementsMetadata::from_url_async(&req_url).await {
-            Ok(files) => files,
-            Err(err) => {
-                warn!(
-                    "{}: {} for version {}. {}",
-                    t!("wizard.requirements.read_failure"),
-                    err,
-                    version,
-                    t!("wizard.features.selection_unavailable")
-                );
-                // Continue with other versions even if one fails
-                continue;
+            match RequirementsMetadata::from_url_async(&req_url).await {
+                Ok(files) => files,
+                Err(err) => {
+                    warn!(
+                        "{}: {} for version {}. {}",
+                        t!("wizard.requirements.read_failure"),
+                        err,
+                        version,
+                        t!("wizard.features.selection_unavailable")
+                    );
+                    // Continue with other versions even if one fails
+                    continue;
+                }
             }
         };
 
@@ -899,26 +919,32 @@ pub async fn get_tools_list_all_versions(
     let mut result = Vec::new();
 
     for version in versions {
-        let tools_url = idf_im_lib::tool_selection::get_tools_json_url(
-            settings.repo_stub.clone().as_deref(),
-            &version,
-            settings.idf_mirror.clone().as_deref(),
-        );
+        let local_tools_file = existing_idf_path(&settings, &version)
+            .and_then(|p| read_local_tools_file(&p, settings.tools_json_file.as_deref()));
+        let mut tools_file = if let Some(local) = local_tools_file {
+            local
+        } else {
+            let tools_url = idf_im_lib::tool_selection::get_tools_json_url(
+                settings.repo_stub.clone().as_deref(),
+                &version,
+                settings.idf_mirror.clone().as_deref(),
+            );
 
-        info!("Fetching tools for version {} from: {}", version, tools_url);
+            info!("Fetching tools for version {} from: {}", version, tools_url);
 
-        let mut tools_file = match fetch_tools_file_async(&tools_url).await {
-            Ok(file) => file,
-            Err(err) => {
-                warn!(
-                    "{}: {} for version {}. {}",
-                    t!("wizard.tools.read_failure"),
-                    err,
-                    version,
-                    t!("wizard.tools.selection_unavailable")
-                );
-                // Continue with other versions even if one fails
-                continue;
+            match fetch_tools_file_async(&tools_url).await {
+                Ok(file) => file,
+                Err(err) => {
+                    warn!(
+                        "{}: {} for version {}. {}",
+                        t!("wizard.tools.read_failure"),
+                        err,
+                        version,
+                        t!("wizard.tools.selection_unavailable")
+                    );
+                    // Continue with other versions even if one fails
+                    continue;
+                }
             }
         };
 

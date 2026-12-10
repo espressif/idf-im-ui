@@ -56,6 +56,10 @@ $env_var_pairs.GetEnumerator() | ForEach-Object {
     Set-Item -Path "env:$($_.Key)" -Value $_.Value -ErrorAction SilentlyContinue
 }
 
+if (Get-Command deactivate -CommandType Function -ErrorAction SilentlyContinue) {
+    deactivate
+}
+
 # Prepend ESP-IDF tools to PATH (only if not already present)
 $idfToolsPath = "{{add_paths_extras}}"
 if ($env:PATH -notlike "*$idfToolsPath*") {

@@ -1739,7 +1739,7 @@ async fn run_simple_setup(app_handle: tauri::AppHandle) -> Result<(), String> {
     match update_settings(&app_handle, |settings| {
         let mut features = settings.idf_features.clone().unwrap_or_default();
 
-        if !features.contains(&"ide".to_string()) {
+        if !features.iter().any(|f| f == "ide") {
             features.push("ide".to_string());
         }
 

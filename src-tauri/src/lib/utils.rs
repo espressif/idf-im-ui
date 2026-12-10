@@ -6,7 +6,6 @@ use crate::{
     version_manager::get_default_config_path,
 };
 use anyhow::{anyhow, Result};
-use filetime::{set_file_mtime, set_symlink_file_times, FileTime};
 use log::{debug, error, info, warn};
 use rust_search::SearchBuilder;
 use serde::{Deserialize, Serialize};
@@ -15,10 +14,10 @@ use std::os::unix::fs::MetadataExt;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
-    fs::{self, File},
+    fs::{self, File, FileTimes},
     io::{self, BufReader},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tar::Archive;
 use zstd::Decoder;
@@ -961,18 +960,17 @@ pub fn copy_dir_contents_preserving_mtime(src: &Path, dst: &Path) -> io::Result<
             debug!("Symlink entry: {:?} -> {:?}", path, dest_path);
             create_symlink_rewritten(&path, &dest_path, src, dst)?;
             debug!("Symlink entry rewritten: {:?} -> {:?}", path, dest_path);
-            set_symlink_file_times(
-                &dest_path,
-                FileTime::now(),
-                FileTime::from_last_modification_time(&meta),
-            )?;
+            let times = FileTimes::new()
+                .set_accessed(SystemTime::now())
+                .set_modified(meta.modified()?);
+            fs::set_times_nofollow(&dest_path, times)?;
         } else if meta.is_dir() {
             debug!("Directory entry: {:?} -> {:?}", path, dest_path);
             copy_dir_contents_preserving_mtime(&path, &dest_path)?;
         } else {
-            let mtime = FileTime::from_last_modification_time(&meta);
+            let mtime = meta.modified()?;
             fs::copy(&path, &dest_path)?;
-            set_file_mtime(&dest_path, mtime)?;
+            fs::set_times(&dest_path, FileTimes::new().set_modified(mtime))?;
         }
     }
     Ok(())
@@ -1421,9 +1419,9 @@ mod tests {
 
         let filtered = filter_subpaths(paths);
         assert_eq!(filtered.len(), 2);
-        assert!(filtered.contains(&"/path/to/dir".to_string()));
-        assert!(filtered.contains(&"/path/to/another".to_string()));
-        assert!(!filtered.contains(&"/path/to/dir/subdir".to_string()));
+        assert!(filtered.iter().any(|p| p == "/path/to/dir"));
+        assert!(filtered.iter().any(|p| p == "/path/to/another"));
+        assert!(!filtered.iter().any(|p| p == "/path/to/dir/subdir"));
     }
 
     #[test]

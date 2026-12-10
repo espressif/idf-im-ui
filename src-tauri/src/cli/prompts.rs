@@ -883,8 +883,8 @@ mod tests {
         // Without optional
         let selected = select_tools_non_interactive(&tools, false);
         assert_eq!(selected.len(), 2);
-        assert!(selected.contains(&"required1".to_string()));
-        assert!(selected.contains(&"required2".to_string()));
+        assert!(selected.iter().any(|t| t == "required1"));
+        assert!(selected.iter().any(|t| t == "required2"));
 
         // With optional
         let selected = select_tools_non_interactive(&tools, true);

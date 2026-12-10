@@ -965,6 +965,10 @@ fn start_local_https_test_server() -> Option<HttpsTestServer> {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
     use rustls::ServerConfig;
 
+    // The ring provider is deprecated in rustls 0.23.48 because it lacks
+    // post-quantum support. This is a loopback-only test server with a
+    // self-signed cert, so PQ key exchange buys us nothing here.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     // 1. Generate a self-signed cert good for localhost + 127.0.0.1.

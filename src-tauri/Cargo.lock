@@ -1578,7 +1578,6 @@ dependencies = [
  "dialoguer",
  "dirs 6.0.0",
  "fern",
- "filetime",
  "flate2",
  "gix",
  "idf-env",

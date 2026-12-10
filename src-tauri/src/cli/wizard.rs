@@ -15,6 +15,7 @@ use idf_im_lib::telemetry::{self, ErrorKind, FailureStage};
 use idf_im_lib::tool_selection::fetch_tools_file;
 use idf_im_lib::tool_selection::get_tool_names;
 use idf_im_lib::tool_selection::get_tools_json_url;
+use idf_im_lib::tool_selection::read_tools_file;
 use idf_im_lib::utils::copy_dir_contents;
 use idf_im_lib::{ensure_path, DownloadProgress};
 use indicatif::{ProgressBar, ProgressState, ProgressStyle};
@@ -238,6 +239,52 @@ fn get_tools_json_path(config: &mut Settings, idf_path: &Path) -> PathBuf {
     }
 
     tools_json_file
+}
+
+/// Reads the features of an existing checkout from its `tools/requirements.json`.
+/// Returns `None` if the file cannot be read, so that the caller falls back to the remote file.
+fn read_local_requirements(idf_path: &Path) -> Option<RequirementsMetadata> {
+    let path = idf_path.join("tools").join("requirements.json");
+    match RequirementsMetadata::from_file(&path) {
+        Ok(files) => {
+            debug!("Using features from the local file {}", path.display());
+            Some(files)
+        }
+        Err(err) => {
+            warn!(
+                "Failed to read {}: {}. Falling back to the remote file.",
+                path.display(),
+                err
+            );
+            None
+        }
+    }
+}
+
+/// Reads the tools of an existing checkout from its tools.json (honoring a configured
+/// tools.json location). Returns `None` if the file cannot be read, so that the caller falls
+/// back to the remote file.
+fn read_local_tools_file(config: &Settings, idf_path: &Path) -> Option<ToolsFile> {
+    let path = idf_path.join(
+        config
+            .tools_json_file
+            .as_deref()
+            .unwrap_or(DEFAULT_TOOLS_JSON_LOCATION),
+    );
+    match read_tools_file(&path) {
+        Ok(file) => {
+            debug!("Using tools from the local file {}", path.display());
+            Some(file)
+        }
+        Err(err) => {
+            warn!(
+                "Failed to read {}: {}. Falling back to the remote file.",
+                path.display(),
+                err
+            );
+            None
+        }
+    }
 }
 
 async fn download_and_extract_tools(
@@ -553,6 +600,11 @@ pub async fn run_wizard_run(mut config: Settings) -> Result<(), String> {
                 version: 1,
                 features: vec![feature_info],
             }
+        } else if let Some(local) = using_existing_idf
+            .then(|| read_local_requirements(&paths.idf_path))
+            .flatten()
+        {
+            local
         } else {
             let req_url = get_requirements_json_url(
                 config.repo_stub.clone().as_deref(),
@@ -616,8 +668,13 @@ pub async fn run_wizard_run(mut config: Settings) -> Result<(), String> {
                 features.iter().map(|f| f.name.clone()).collect(),
             );
         }
-        let remote_tools_file = if offline_mode {
+        let selection_tools_file = if offline_mode {
             None
+        } else if let Some(local) = using_existing_idf
+            .then(|| read_local_tools_file(&config, &paths.idf_path))
+            .flatten()
+        {
+            Some(local)
         } else {
             let tools_url = get_tools_json_url(
                 config.repo_stub.clone().as_deref(),
@@ -640,8 +697,8 @@ pub async fn run_wizard_run(mut config: Settings) -> Result<(), String> {
             }
         };
 
-        // Only do tool selection if we got the remote file
-        let selected_tools = if let Some(mut tools_file) = remote_tools_file {
+        // Only do tool selection if we got a tools.json to select from
+        let selected_tools = if let Some(mut tools_file) = selection_tools_file {
             ////////////////////// IMPORTANT MODIFY CLANG TOOL TO ALWAYS BE INSTALLED //////////////////////
             // This is needed because the IDEs expect clang to be always installed
             // ninja is included as without it the users are not able to actually build the projects

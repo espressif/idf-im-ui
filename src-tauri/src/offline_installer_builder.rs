@@ -589,7 +589,7 @@ async fn download_wheels_for_python_versions(
                     if line.contains("Building wheel for") {
                         if let Some(pkg_name) = line.split("Building wheel for ").nth(1) {
                             if let Some(pkg) = pkg_name.split_whitespace().next() {
-                                if !source_built.contains(&pkg.to_string()) {
+                                if !source_built.iter().any(|s| s == pkg) {
                                     source_built.push(pkg.to_string());
                                     warn!("Building package from source: {}", pkg);
                                 }

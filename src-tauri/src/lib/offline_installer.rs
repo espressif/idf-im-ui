@@ -485,8 +485,18 @@ pub fn use_offline_archive(
     Ok(config)
 }
 
-/// Finds all 'requirements.*' files in a given directory,
-/// merges their content, and writes it to 'requirements.merged.txt'.
+/// Requirement files left out of the merged offline requirements.
+///
+/// `requirements.ci.txt` holds ESP-IDF's own CI tooling (idf-ci, coverage, ...),
+/// which end users never need. Its pins also drift from the shared
+/// `espidf.constraints.vX.Y.txt` (e.g. v6.0.3 asks for `idf-ci<1` while the
+/// v6.0 constraints file pins `idf-ci>=1.6`), which made pip resolution fail
+/// for every Python version and blocked the whole offline archive.
+const MERGE_EXCLUDED_REQUIREMENTS: &[&str] = &["requirements.ci.txt"];
+
+/// Finds all 'requirements.*' files in a given directory (except those in
+/// `MERGE_EXCLUDED_REQUIREMENTS`), merges their content, and writes it to
+/// 'requirements.merged.txt'.
 ///
 /// # Arguments
 /// * `folder_path` - The path to the directory to search.
@@ -517,7 +527,9 @@ pub fn merge_requirements_files(folder_path: &Path) -> Result<(), io::Error> {
 
         if path.is_file() {
             if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
-                if file_name.starts_with("requirements.") && file_name != "requirements.merged.txt"
+                if file_name.starts_with("requirements.")
+                    && file_name != "requirements.merged.txt"
+                    && !MERGE_EXCLUDED_REQUIREMENTS.contains(&file_name)
                 {
                     requirements_found = true;
                     debug!("Merging file: {}", path.display());
@@ -680,5 +692,20 @@ mod tests {
             .join("root_managed.txt")
             .exists());
         assert!(!target_dir.path().join("root_managed.txt").exists());
+    }
+
+    #[test]
+    fn test_merge_requirements_files_skips_ci_requirements() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("requirements.core.txt"), "esptool\n").unwrap();
+        fs::write(dir.path().join("requirements.docs.txt"), "sphinx").unwrap();
+        fs::write(dir.path().join("requirements.ci.txt"), "idf-ci>=0.3,<1\n").unwrap();
+
+        merge_requirements_files(dir.path()).unwrap();
+
+        let merged = fs::read_to_string(dir.path().join("requirements.merged.txt")).unwrap();
+        assert!(merged.contains("esptool"));
+        assert!(merged.contains("sphinx"));
+        assert!(!merged.contains("idf-ci"));
     }
 }

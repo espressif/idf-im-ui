@@ -1,3 +1,4 @@
+use log::{debug, warn};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -113,9 +114,57 @@ pub fn get_requirements_json_url(
     get_raw_file_url(repository, version, mirror, "tools/requirements.json")
 }
 
+/// Reads the features of an ESP-IDF checkout that already exists from its
+/// `tools/requirements.json`, for feature selection.
+///
+/// When installing into an existing checkout, the selection has to be validated against the
+/// checkout's own file: the remote file belongs to the version name the installation is keyed
+/// by, which for an existing checkout defaults to the latest release and can be unrelated to
+/// it, so anything the checkout has but that release lacks would be silently dropped.
+///
+/// Returns `None`, after a warning, if the file cannot be read, so that the caller can fall
+/// back to the remote file.
+pub fn read_local_requirements(idf_path: &Path) -> Option<RequirementsMetadata> {
+    let path = idf_path.join("tools").join("requirements.json");
+    match RequirementsMetadata::from_file(&path) {
+        Ok(files) => {
+            debug!("Using features from the local file {}", path.display());
+            Some(files)
+        }
+        Err(err) => {
+            warn!(
+                "Failed to read {}: {}. Falling back to the remote file.",
+                path.display(),
+                err
+            );
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_read_local_requirements() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("tools")).unwrap();
+        std::fs::write(
+            dir.path().join("tools").join("requirements.json"),
+            EXAMPLE_JSON,
+        )
+        .unwrap();
+
+        let metadata = read_local_requirements(dir.path()).unwrap();
+        assert!(metadata.find_feature("gdbgui").is_some());
+    }
+
+    #[test]
+    fn test_read_local_requirements_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_local_requirements(dir.path()).is_none());
+    }
 
     const EXAMPLE_JSON: &str = r#"{
     "version": 1,

@@ -246,6 +246,9 @@ espsecure() { "{{python_bin_path}}" "{{idf_path_escaped}}/components/esptool_py/
 
 # Main execution
 add_env_variable
+if type deactivate >/dev/null 2>&1; then
+    deactivate
+fi
 add_to_path
 
 # Activate virtual environment (uncomment and provide the correct path)
