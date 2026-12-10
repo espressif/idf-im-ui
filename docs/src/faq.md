@@ -65,19 +65,21 @@ EIM writes to multiple directories beyond just the IDF path. If any of these dir
 
 **GUI users:** the Expert wizard's **Select Installation Path** step lets you rename the **Tool download** (default `dist`) and **Tool install** (default `tools`) folders via the *Use custom tool download / install folder locations (advanced)* option. The folders are created under the path you choose at the top of the step. There is also a *Delete temporary installation files after the install completes* option that mirrors the CLI's `--cleanup` flag.
 
-To install to a completely custom location from the CLI, configure **all** relevant paths:
+To put the ESP-IDF checkout, installed tools, downloaded archives, and
+activation scripts on another Windows drive, configure their paths separately.
+For example, run the following in PowerShell:
 
-```bash
-eim install -p D:\YourCustomPath\.espressif \
-  --tool-install-folder-name D:\YourCustomPath\tools \
-  --tool-download-folder-name D:\YourCustomPath\dist \
-  --activation-script-path-override D:\YourCustomPath\tools \
+```powershell
+eim install -p D:\YourCustomPath\.espressif `
+  --tool-install-folder-name D:\YourCustomPath\tools `
+  --tool-download-folder-name D:\YourCustomPath\dist `
+  --activation-script-path-override D:\YourCustomPath\tools `
   --esp-idf-json-path D:\YourCustomPath\tools
 ```
 
 If you use `--esp-idf-json-path` during installation, you must also pass it to subsequent version management commands so they can find your `eim_idf.json`:
 
-```bash
+```powershell
 eim list --esp-idf-json-path D:\YourCustomPath\tools
 eim select --esp-idf-json-path D:\YourCustomPath\tools
 ```
