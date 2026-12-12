@@ -275,7 +275,11 @@ Arguments:
 
 If `IDF_VERSION` is not provided, the command uses the currently selected IDF version (set via `eim select`). If no version is selected and none is specified, an error is returned.
 
-The new shell is your normal login shell (`$SHELL`), started with its usual startup files (e.g. `~/.bashrc`, `~/.zshrc`) so your own aliases, functions and prompt customizations are kept, in addition to the ESP-IDF ones — `idf.py`, `esptool.py` and friends are available as real shell functions, not just as commands reachable through `PATH`. Bash, zsh and fish are supported directly; on Windows the environment is activated in a PowerShell session (`-NoExit`). Type `exit` (or press Ctrl+D) to leave the shell and return to your previous one — activation is local to that shell process and is not persisted anywhere.
+On Linux and macOS, EIM uses the final component of `$SHELL` to select zsh or fish. For other values, or if `$SHELL` is unset, it starts Bash. EIM also falls back to Bash if the fish activation script is missing. Bash sources `~/.bashrc` if it exists. EIM starts zsh with a temporary `ZDOTDIR` and sources your usual `.zshrc` if it exists. The new zsh session does not load your usual `.zshenv` from its original location.
+
+On Windows, EIM starts PowerShell 7 (`pwsh.exe`) when it can find it, and falls back to Windows PowerShell 5.1 (`powershell.exe`). EIM loads the profile for the PowerShell edition it starts and activates ESP-IDF in that session. The edition selected by EIM can differ from the terminal where you ran `eim shell`.
+
+The activation script defines `idf.py`, `esptool.py`, and other functions in the new session. Type `exit` to return to the previous shell. The activation applies only to the session EIM opened.
 
 ### Discover Command
 
