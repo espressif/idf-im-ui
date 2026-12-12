@@ -8,8 +8,14 @@ The command line interface (CLI) of ESP-IDF Installation Manager provides a flex
 > **Important:** CLI releases (e.g., `eim-cli-*.exe`) must be run from PowerShell or Command Prompt rather than double-clicking the executable. Double-clicking will open a terminal window briefly, display help information, and then close immediately, which may appear as if the installer crashed.
 
 In PowerShell or Command Prompt, navigate to the directory containing the Windows x64 CLI executable. Use the exact filename you downloaded. For example:
-```bash
+```text
 .\eim-cli-windows-x64.exe --help
+```
+
+For the remaining examples on this page, replace `eim` with `.\` followed by the downloaded filename. For example, to see the options for the installation wizard:
+
+```text
+.\eim-cli-windows-x64.exe wizard --help
 ```
 
 ### macOS & Linux
