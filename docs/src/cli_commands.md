@@ -277,7 +277,7 @@ If `IDF_VERSION` is not provided, the command uses the currently selected IDF ve
 
 On Linux and macOS, EIM uses the final component of `$SHELL` to select zsh or fish. For other values, or if `$SHELL` is unset, it starts Bash. EIM also falls back to Bash if the fish activation script is missing. Bash sources `~/.bashrc` if it exists. EIM starts zsh with a temporary `ZDOTDIR` and sources your usual `.zshrc` if it exists. The new zsh session does not load your usual `.zshenv` from its original location.
 
-On Windows, EIM starts PowerShell 7 (`pwsh.exe`) when it can find it, and falls back to Windows PowerShell 5.1 (`powershell.exe`). EIM loads the profile for the PowerShell edition it starts and activates ESP-IDF in that session. The edition selected by EIM can differ from the terminal where you ran `eim shell`.
+On Windows, EIM looks for `pwsh.exe` first. If it cannot find it, EIM falls back to Windows PowerShell (`powershell.exe`). EIM loads the profile for the PowerShell edition it starts and activates ESP-IDF in that session. The edition selected by EIM can differ from the terminal where you ran `eim shell`.
 
 The activation script defines `idf.py`, `esptool.py`, and other functions in the new session. Type `exit` to return to the previous shell. The activation applies only to the session EIM opened.
 
