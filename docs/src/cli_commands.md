@@ -210,6 +210,8 @@ eim remove [VERSION]
 
 If `VERSION` is not provided, the command will prompt you to select from available versions. Each entry in the interactive list includes its current status in brackets.
 
+This command deletes the whole `esp-idf` directory of the version, including any projects inside it. Projects in other directories are kept. See [What Removing a Version Deletes](./version_management.md#what-removing-a-version-deletes).
+
 ### Purge Command
 
 Purge all ESP-IDF installations.
@@ -218,7 +220,7 @@ Purge all ESP-IDF installations.
 eim purge
 ```
 
-This command removes all known ESP-IDF installations from your system.
+This command removes all known ESP-IDF installations from your system. For each installation, it deletes the same files as `eim remove`. Projects in other directories are kept.
 
 ### Import Command
 

@@ -229,6 +229,7 @@ pub fn run(
             set_cleanup,
             get_offline_archives,
             get_available_drives,
+            get_projects_dir_command,
             start_simple_offline_setup,
             delete_offline_archive,
         ])

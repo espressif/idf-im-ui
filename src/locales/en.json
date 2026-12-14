@@ -792,7 +792,7 @@
       "nextSteps": {
         "title": "Next Steps:",
         "step1": "Open a new IDF terminal using the icon on your desktop or icon on version manager screen of the installer.",
-        "step2": "Navigate to your project directory",
+        "step2": "Create a directory for your projects and go to it. This location is only a suggestion. You can use a different directory. Run: {command}",
         "step3": "Run '{command}' to create a new project",
         "step4": "Run '{command}' to build your project"
       },

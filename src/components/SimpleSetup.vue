@@ -189,11 +189,11 @@
           {{ $t('simpleSetup.archive.deleted') }}
         </n-alert>
 
-        <div class="post-install-info" v-if="appStore.isWindows">
+        <div class="post-install-info" v-if="appStore.isWindows" data-id="simple-setup-next-steps">
           <h3>{{ $t('simpleSetup.complete.nextSteps.title') }}</h3>
           <ol>
             <li>{{ $t('simpleSetup.complete.nextSteps.step1') }}</li>
-            <li>{{ $t('simpleSetup.complete.nextSteps.step2') }}</li>
+            <li>{{ $t('simpleSetup.complete.nextSteps.step2', { command: projectsDirCommand }) }}</li>
             <li>{{ $t('simpleSetup.complete.nextSteps.step3', { command: 'idf.py create-project my_project' }) }}</li>
             <li>{{ $t('simpleSetup.complete.nextSteps.step4', { command: 'idf.py build' }) }}</li>
           </ol>
@@ -298,6 +298,7 @@ export default {
 
     // Default install location
     const installPath = ref('')
+    const projectsDirCommand = ref('')
 
     // Windows drive override
     const drives = ref([])
@@ -647,6 +648,7 @@ export default {
 
       try {
         await attachListeners()
+        projectsDirCommand.value = await invoke('get_projects_dir_command', { installPath: displayPath.value })
         const path = await invoke('start_simple_offline_setup', {
           version: selectedVersion.value,
           drive: driveChanged.value ? selectedDrive.value : null
@@ -723,7 +725,7 @@ export default {
     return {
       currentState,
       archives, selectedVersion, versionOptions, selectedArchive,
-      installPath, displayPath,
+      installPath, displayPath, projectsDirCommand,
       drives, driveOptions, allowDriveChange, selectedDrive, defaultDrive,
       downloadedArchivePath, archiveDecision, isDeletingArchive,
       installPhaseStarted, downloadProgress, installProgress,
