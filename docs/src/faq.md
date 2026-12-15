@@ -153,7 +153,7 @@ See [EIM-E101](./troubleshooting.md#eim-e101) when packages are missing, and [EI
 
 ### Why does EIM find the wrong Python on macOS?
 
-A Finder launch can see Apple's Python while the terminal sees another one. See [EIM-E201](./troubleshooting.md#eim-e201).
+A Finder launch can see Apple's Python while the terminal sees another one. To select the interpreter directly, pass `--python-executable <path>` on the CLI, or turn on **Use a specific Python interpreter (advanced)** on the Prerequisites Check step of the expert wizard. See [EIM-E201](./troubleshooting.md#eim-e201).
 
 ### EIM detected the wrong Python — multiple Python installations found
 
@@ -163,7 +163,13 @@ EIM takes the first interpreter whose version is 3.10 to 3.15, then runs the ful
 - macOS: `python3` on `PATH`, then `/opt/homebrew/bin/python3` and `/usr/local/bin/python3`, then the Homebrew `python@3.x` kegs, newest first, then MacPorts (`/opt/local/bin/python3`), then `/usr/bin/python3`.
 - Windows: `python3`, `python`, `python3.exe`, `python.exe` as found by `where`, skipping Microsoft Store aliases.
 
-To make EIM pick another interpreter, put its directory first on `PATH`. See [EIM-E201](./troubleshooting.md#eim-e201).
+To make EIM use another interpreter:
+
+1. On the CLI, pass `--python-executable <path>`, for example `eim install --python-executable /opt/homebrew/bin/python3.12`. This also works for an interpreter that has only a versioned name, such as `python3.13`. The path is stored with the installation, so `eim fix` uses it again. Pass `--python-executable auto` to go back to automatic detection.
+2. In the GUI expert wizard, turn on **Use a specific Python interpreter (advanced)** on the Prerequisites Check step, select the interpreter, and click **Verify**.
+3. As an alternative, put the directory of the interpreter first on `PATH`. This does not help a GUI that Finder starts on macOS.
+
+See [EIM-E201](./troubleshooting.md#eim-e201).
 
 ## GUI-Specific Questions
 

@@ -688,6 +688,14 @@ pub async fn setup_tools(
         is_simple_installation,
     )
     .await;
+    let pypi_mirror = Some(pypi_mirror_to_use);
+    let python_env_options = idf_im_lib::python_utils::PythonEnvOptions {
+        pypi_mirror: &pypi_mirror,
+        force_upgrade: settings.force_python_env_upgrade,
+        python_executable: idf_im_lib::python_utils::selected_python_executable(
+            settings.python_executable.as_deref(),
+        ),
+    };
 
     // Install Python environment
     match idf_im_lib::python_utils::install_python_env(
@@ -695,9 +703,8 @@ pub async fn setup_tools(
         &paths.actual_version,
         &paths.tool_install_directory,
         &features_for_version,
-        offline_archive_dir,       // Offline archive directory
-        &Some(pypi_mirror_to_use), // PyPI mirror
-        &settings.force_python_env_upgrade,
+        offline_archive_dir, // Offline archive directory
+        &python_env_options,
     )
     .await
     {

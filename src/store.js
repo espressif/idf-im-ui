@@ -284,6 +284,11 @@ export const useWizardStore = defineStore("wizard", {
   state: () => ({
     currentStep: 1,
     totalSteps: 10,
+    // Step 1 stays on the page instead of auto-advancing (sidebar revisit or
+    // "Select another Python interpreter" on step 2).
+    stayOnPrerequisites: false,
+    // Step 1 opens the Python interpreter section on mount.
+    pythonSectionExpanded: false,
     wizardData: {
       // Step 1: Prerequisites
       prerequisites: {
@@ -431,6 +436,8 @@ export const useWizardStore = defineStore("wizard", {
 
     resetWizard() {
       this.currentStep = 1;
+      this.stayOnPrerequisites = false;
+      this.pythonSectionExpanded = false;
       this.wizardData = {
         prerequisites: {
           checked: false,

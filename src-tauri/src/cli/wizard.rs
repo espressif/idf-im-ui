@@ -10,6 +10,7 @@ use idf_im_lib::offline_installer::copy_idf_from_offline_archive;
 use idf_im_lib::offline_installer::install_prerequisites_offline;
 use idf_im_lib::offline_installer::merge_requirements_files;
 use idf_im_lib::offline_installer::use_offline_archive;
+use idf_im_lib::python_utils::{selected_python_executable, PythonEnvOptions};
 use idf_im_lib::settings::Settings;
 use idf_im_lib::telemetry::{self, ErrorKind, FailureStage};
 use idf_im_lib::tool_selection::fetch_tools_file;
@@ -487,7 +488,13 @@ pub async fn run_wizard_run(mut config: Settings) -> Result<(), String> {
         };
         // install prerequisites offline
         if std::env::consts::OS == "windows" {
-            match install_prerequisites_offline(archive_dir, tool_install_directory.clone()).await {
+            match install_prerequisites_offline(
+                archive_dir,
+                tool_install_directory.clone(),
+                selected_python_executable(config.python_executable.as_deref()),
+            )
+            .await
+            {
                 Ok(_) => {
                     info!("{}", t!("wizard.prerequisites.offline_install.success"));
                 }
@@ -519,6 +526,7 @@ pub async fn run_wizard_run(mut config: Settings) -> Result<(), String> {
         config.non_interactive.unwrap_or_default(),
         config.install_all_prerequisites.unwrap_or_default(),
         config.python_version_override.clone(),
+        selected_python_executable(config.python_executable.as_deref()),
         offline_mode,
         tool_install_directory.clone(),
     )
@@ -976,6 +984,11 @@ pub async fn run_wizard_run(mut config: Settings) -> Result<(), String> {
         } else {
             info!("{}", t!("wizard.python.reusing_env"));
         }
+        let python_env_options = PythonEnvOptions {
+            pypi_mirror: &config.pypi_mirror,
+            force_upgrade: config.force_python_env_upgrade,
+            python_executable: selected_python_executable(config.python_executable.as_deref()),
+        };
         match idf_im_lib::python_utils::install_python_env(
             &paths,
             &paths.actual_version,
@@ -986,8 +999,7 @@ pub async fn run_wizard_run(mut config: Settings) -> Result<(), String> {
             } else {
                 None
             },
-            &config.pypi_mirror,
-            &config.force_python_env_upgrade,
+            &python_env_options,
         )
         .await
         {

@@ -67,6 +67,7 @@ pub struct Settings {
     // here, after the last stored field, so old blobs stay readable via
     // `Settings::from_installation_config`.
     pub force_python_env_upgrade: Option<bool>,
+    pub python_executable: Option<String>, // Base interpreter for the ESP-IDF venv; None or "auto" selects automatic detection
     /// Maps version name → pre-generated installation ID, set during create_pending_esp_ide_json.
     /// Skipped during serialization so it never lands in config files.
     #[serde(skip)]
@@ -157,6 +158,7 @@ impl Default for Settings {
             python_version_override: Some(PYTHON_NAME_TO_INSTALL.to_string()),
             create_bat_activation_script: Some(false),
             force_python_env_upgrade: Some(true),
+            python_executable: None,
             pending_installation_ids: None,
         }
     }
@@ -269,7 +271,8 @@ impl Settings {
                 activation_script_path_override,
                 python_version_override,
                 create_bat_activation_script,
-                force_python_env_upgrade
+                force_python_env_upgrade,
+                python_executable
             );
 
             if cli_overrides.contains("idf_tools") {
@@ -356,7 +359,8 @@ impl Settings {
             activation_script_path_override,
             python_version_override,
             create_bat_activation_script,
-            force_python_env_upgrade
+            force_python_env_upgrade,
+            python_executable
         );
     }
 

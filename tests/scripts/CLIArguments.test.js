@@ -1,6 +1,8 @@
 import { expect } from "chai";
 import { describe, it, before, after, beforeEach, afterEach } from "mocha";
+import fs from "fs";
 import os from "os";
+import path from "path";
 import CLITestRunner from "../classes/CLITestRunner.class.js";
 import logger from "../classes/logger.class.js";
 
@@ -95,6 +97,60 @@ export function runCLIArgumentsTest({ id = 0, pathToEIM, eimVersion }) {
       );
       expect(wrongArgument, "Missing error when sending non-existing argument")
         .to.be.true;
+    });
+
+    it("4- should reject a --python-executable path that does not exist", async function () {
+      logger.info(`Starting test - missing python executable`);
+      const missingPython = path.join(os.tmpdir(), "eim-no-such-dir", "python3");
+      if (isWin) {
+        const check = await testRunner.runAndCapture(
+          `& "${pathToEIM}" --do-not-track true install --python-executable "${missingPython}"`,
+          "EIM_DONE_MISSING_PYTHON"
+        );
+        expect(check.output, "Missing error for a non-existing interpreter").to.include(
+          "Python interpreter not found"
+        );
+        return;
+      }
+      await testRunner.start();
+      testRunner.callEIM(pathToEIM, ["install", "--python-executable", missingPython]);
+      const rejected = await testRunner.waitForOutput("Python interpreter not found");
+      expect(rejected, "Missing error for a non-existing interpreter").to.be.true;
+    });
+
+    it("5- should stop without fallback when --python-executable is not Python", async function () {
+      this.timeout(60000);
+      logger.info(`Starting test - failing python executable`);
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "eim-python-"));
+      const fakePython = path.join(tempDir, isWin ? "python.exe" : "python3");
+      fs.writeFileSync(fakePython, "not a python interpreter");
+      const installPath = path.join(tempDir, "install");
+      try {
+        if (isWin) {
+          const check = await testRunner.runAndCapture(
+            `& "${pathToEIM}" --do-not-track true install -n true -p "${installPath}" --python-executable "${fakePython}"`,
+            "EIM_DONE_FAKE_PYTHON",
+            50000
+          );
+          expect(check.output).to.include("Using the selected Python interpreter");
+          expect(check.output).to.include("[FAIL]");
+          expect(check.output).to.include("EIM does not try another Python interpreter");
+          return;
+        }
+        await testRunner.start();
+        testRunner.callEIM(pathToEIM, [
+          "install", "-n", "true", "-p", installPath, "--python-executable", fakePython,
+        ]);
+        const noFallback = await testRunner.waitForOutput(
+          "EIM does not try another Python interpreter",
+          50000
+        );
+        expect(noFallback, "Missing no-fallback message").to.be.true;
+        expect(testRunner.output).to.include("Using the selected Python interpreter");
+        expect(testRunner.output).to.include("[FAIL]");
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
     });
   });
 }

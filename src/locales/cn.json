@@ -596,8 +596,10 @@
       "installPython": "安装 Python",
       "installingPython": "正在安装 Python...",
       "continueNext": "下一步",
-      "recheckInstallation": "重新检查 Python 安装"
+      "recheckInstallation": "重新检查 Python 安装",
+      "selectInterpreter": "选择其他 Python 解释器"
     },
+    "selectedInterpreter": "正在检查所选解释器：{path}",
     "installNote": "这将安装 Python 及所有必要组件",
     "manualInstall": {
       "title": "需要手动安装",
@@ -609,6 +611,14 @@
         "ssl": "SSL 支持"
       }
     }
+  },
+  "pythonExecutableSelect": {
+    "enableLabel": "使用指定的 Python 解释器（高级）",
+    "warning": "EIM 将使用此 Python 创建 ESP-IDF 环境，而不是自动检测到的 Python。如果此 Python 未通过检查，EIM 不会改用其他 Python。",
+    "browseButton": "浏览",
+    "verifyButton": "验证",
+    "hint": "请选择 Python 可执行文件，例如 python3.12 或 python.exe。在 macOS 上，文件对话框可能会将 Homebrew 链接解析为带版本号的路径。请直接输入链接路径（例如 /opt/homebrew/bin/python3.12），以便在 Homebrew 更新后仍可使用。",
+    "verified": "{path} 已通过所有检查。EIM 将在本次安装中使用它。"
   },
   "prerequisitiesCheck": {
     "title": "检查依赖项",

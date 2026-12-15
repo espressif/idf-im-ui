@@ -272,14 +272,41 @@ fn sanity_fail_key(results: &[GenericCheckResult<SanityCheck>]) -> &'static str 
         "python.sanitycheck.fail"
     }
 }
+
+/// Runs the sanity check on the interpreter from `--python-executable`.
+///
+/// A failure is final: EIM does not detect or install another Python.
+fn check_selected_python(python: &str, non_interactive: bool, offline: bool) -> Result<(), String> {
+    info!("{}", t!("python.executable.using", path = python));
+    let check_result = if non_interactive {
+        python_sanity_check(Some(python), offline)
+    } else {
+        run_with_spinner(|| python_sanity_check(Some(python), offline))
+    };
+    match check_result {
+        Ok(()) => {
+            info!("{}", t!("python.sanitycheck.ok"));
+            Ok(())
+        }
+        Err(fail_msg) => {
+            info!("{}", t!("python.executable.no_fallback"));
+            Err(fail_msg)
+        }
+    }
+}
+
 pub async fn check_and_install_python(
     non_interactive: bool,
     install_all_prerequisites: bool,
     python_version_override: Option<String>,
+    python_executable: Option<&str>,
     offline: bool,
     tools_dir: PathBuf,
 ) -> Result<(), String> {
     info!("{}", t!("python.sanitycheck.info"));
+    if let Some(python) = python_executable {
+        return check_selected_python(python, non_interactive, offline);
+    }
     let check_result = if non_interactive {
         python_sanity_check(None, offline)
     } else {

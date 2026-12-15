@@ -140,6 +140,21 @@ python.install.failure:
 python.install.refuse:
   en: "Please install Python3 with pip, venv, and SSL support and try again\nFix: Install Python 3.10 to 3.15 with pip, venv, and SSL from https://www.python.org/downloads/, then rerun eim.\nDocs: https://docs.espressif.com/projects/idf-im-ui/en/latest/troubleshooting.html#eim-e202"
   cn: "请安装支持 pip、venv 和 SSL 的 Python3 并重试\nFix: 从 https://www.python.org/downloads/ 安装带有 pip、venv 和 SSL 的 Python 3.10 到 3.15，然后重新运行 eim。\nDocs: https://docs.espressif.com/projects/idf-im-ui/en/latest/troubleshooting.html#eim-e202"
+python.executable.using:
+  en: "Using the selected Python interpreter: %{path} (pass --python-executable auto for automatic detection)"
+  cn: "使用所选的 Python 解释器：%{path}（使用 --python-executable auto 恢复自动检测）"
+python.executable.no_fallback:
+  en: "EIM does not try another Python interpreter when one is selected with --python-executable, a configuration file, or the value stored with the installation.\nFix: Pass the path of a working Python 3.10 to 3.15 interpreter, or pass --python-executable auto to use automatic detection.\nDocs: https://docs.espressif.com/projects/idf-im-ui/en/latest/troubleshooting.html#eim-e201"
+  cn: "通过 --python-executable、配置文件或安装中保存的值选择了 Python 解释器后，EIM 不会尝试其他 Python 解释器。\nFix: 请指定一个可用的 Python 3.10 到 3.15 解释器路径，或使用 --python-executable auto 恢复自动检测。\nDocs: https://docs.espressif.com/projects/idf-im-ui/en/latest/troubleshooting.html#eim-e201"
+gui.python_executable.not_found:
+  en: "Python interpreter not found: %{path}"
+  cn: "未找到 Python 解释器：%{path}"
+gui.python_executable.not_a_file:
+  en: "This path is not a file: %{path}. Select the Python executable, not its folder."
+  cn: "该路径不是文件：%{path}。请选择 Python 可执行文件，而不是其所在文件夹。"
+gui.python_executable.invalid:
+  en: "Invalid Python interpreter path: %{error}"
+  cn: "无效的 Python 解释器路径：%{error}"
 wizard.installation_path.prompt:
   en: Please select the ESP-IDF installation location
   cn: 请选择 ESP-IDF 安装位置

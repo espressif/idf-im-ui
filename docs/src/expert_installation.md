@@ -6,7 +6,17 @@ Expert installation is a wizard that guides you through the installation process
 
 The installer will first verify that all prerequisites are met.
 
+Below the prerequisite list, the step has a section **Use a specific Python interpreter (advanced)**. Use it when EIM selects the wrong Python:
+
+1. Turn on the checkbox.
+2. Type the path of the Python executable, or click **Browse** to select it.
+3. Click **Verify**. EIM runs the Python sanity check on that interpreter and shows the result of each check.
+
+When all checks pass, **Continue** is enabled and EIM uses this interpreter to create the ESP-IDF environment. EIM does not fall back to another Python. On macOS, the file dialog can resolve a Homebrew link to a versioned path. Type the link path (for example `/opt/homebrew/bin/python3.12`) to keep it working after Homebrew updates.
+
 ![Python check](./screenshots/expert_python_check.png)
+
+If the Python check fails, click **Select another Python interpreter**. The wizard goes back to the Prerequisites Check step and opens the section.
 
 ## Select Installation Path
 

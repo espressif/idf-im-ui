@@ -650,3 +650,48 @@ pub fn set_cleanup(app_handle: AppHandle, cleanup: bool) -> Result<(), String> {
     );
     Ok(())
 }
+
+/// Gets the Python interpreter selected for the installation. Empty means automatic detection.
+#[tauri::command]
+pub fn get_python_executable(app_handle: AppHandle) -> String {
+    let settings = match get_settings_non_blocking(&app_handle) {
+        Ok(s) => s,
+        Err(e) => {
+            send_message(&app_handle, e, "error".to_string());
+            return String::new();
+        }
+    };
+    idf_im_lib::python_utils::selected_python_executable(settings.python_executable.as_deref())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Sets the Python interpreter for the installation and returns it as an absolute path.
+/// `None` or an empty path selects automatic detection.
+#[tauri::command]
+pub fn set_python_executable(
+    app_handle: AppHandle,
+    path: Option<String>,
+) -> Result<String, String> {
+    use idf_im_lib::python_utils::{validate_python_executable_path, PythonExecutableError};
+
+    let value = match path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        None => None,
+        Some(p) => Some(validate_python_executable_path(p).map_err(|e| match e {
+            PythonExecutableError::NotFound(p) => {
+                t!("gui.python_executable.not_found", path = p).to_string()
+            }
+            PythonExecutableError::NotAFile(p) => {
+                t!("gui.python_executable.not_a_file", path = p).to_string()
+            }
+            PythonExecutableError::InvalidPath(e) => {
+                t!("gui.python_executable.invalid", error = e).to_string()
+            }
+        })?),
+    };
+    info!("Setting python executable: {:?}", value);
+    update_settings(&app_handle, |settings| {
+        settings.python_executable = value.clone();
+    })?;
+    Ok(value.unwrap_or_default())
+}
