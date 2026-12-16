@@ -129,6 +129,7 @@ function testRun(script) {
           testProxyMode,
           proxyBlockList,
           drive,
+          installFolder,
         });
 
         runGUIAfterInstallTest({

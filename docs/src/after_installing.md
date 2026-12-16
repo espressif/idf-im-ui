@@ -4,6 +4,15 @@
 
 On Windows, the installer creates a desktop icon labeled **IDF\_PowerShell**. Clicking this icon will launch PowerShell with the environment set up, allowing you to start using ESP-IDF immediately. If you've installed multiple versions, you will have multiple icons, one for each version.
 
+The suggested directory for your projects is a `projects` directory next to your installed versions. With the default install path, this is `C:\esp\projects`. To create it and go to it, run the following in the PowerShell window. If you chose a different install path, replace `C:\esp` with it, and write any single quote in the path twice. If you installed from an existing ESP-IDF repository, use a directory outside of that repository.
+
+```powershell
+mkdir -Force 'C:\esp\projects'
+cd -LiteralPath 'C:\esp\projects'
+```
+
+Do not keep projects inside the `esp-idf` directory of an installed version, because [removing that version](./version_management.md#what-removing-a-version-deletes) deletes them.
+
 ## macOS & Linux
 
 In the installation directory you selected, there will be activation scripts for both **Bash** and **Fish** shells:

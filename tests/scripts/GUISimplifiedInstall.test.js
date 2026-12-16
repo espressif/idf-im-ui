@@ -18,6 +18,7 @@ export function runGUISimplifiedInstallTest({
   testProxyMode = false,
   proxyBlockList = [],
   drive = null,
+  installFolder = null,
 }) {
   describe("1- Run simplified mode", () => {
     let eimRunner = null;
@@ -285,6 +286,20 @@ export function runGUISimplifiedInstallTest({
         await dashboardButton.isDisplayed(),
         "Expected Expected button to return to dashboard to be displayed"
       ).to.be.true;
+    });
+
+    it("7- Should suggest a projects directory next to the installation", async function () {
+      // The suggestion is only shown on Windows.
+      if (!installFolder || os.platform() !== "win32") {
+        this.skip();
+      }
+      this.timeout(10000);
+      const nextSteps = await eimRunner.findByDataId("simple-setup-next-steps");
+      expect(nextSteps, "Expected next steps to be shown").to.not.be.false;
+      expect(
+        await nextSteps.getText(),
+        "Expected the projects directory to follow the install location"
+      ).to.include(`cd -LiteralPath '${installFolder}\\projects'`);
     });
   });
 }
