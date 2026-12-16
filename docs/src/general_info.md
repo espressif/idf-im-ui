@@ -90,7 +90,7 @@ After downloading, simply run the `.exe` installer.
 It will automatically detect and install any missing prerequisites and guide you through the setup process.
 
 > **Note for CLI Releases:**
-> If you download the CLI-only version (e.g., `eim-cli-*.exe`), it must be run from a terminal/command prompt rather than double-clicking the executable. Double-clicking will open a terminal window briefly, display help information, and then close immediately, which may appear as if the installer crashed. Instead, open PowerShell, navigate to the file location, and run it with `.\eim-cli-*.exe --help`.
+> If you download the CLI-only version (e.g., `eim-cli-*.exe`), it must be run from a terminal/command prompt rather than double-clicking the executable. Double-clicking will open a terminal window briefly, display help information, and then close immediately, which may appear as if the installer crashed. Instead, open PowerShell, navigate to the file location, and run `--help` with the exact filename you downloaded. For example, run `.\eim-cli-windows-x64.exe --help`.
 
 #### Running EIM on Windows
 
