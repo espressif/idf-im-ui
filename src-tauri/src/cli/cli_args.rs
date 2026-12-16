@@ -346,6 +346,14 @@ pub struct InstallArgs {
         help = "Whether to run pip with --upgrade when installing into an existing Python environment. Default is true. Set to false to only install missing or unsatisfied packages, which is much faster (useful e.g. when bisecting)."
     )]
     pub force_python_env_upgrade: Option<bool>,
+
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Path to the Python interpreter that EIM uses to create the ESP-IDF virtual environment, instead of the Python that EIM finds automatically. EIM runs the Python sanity check on this interpreter only and stops if a check fails. The path is stored with the installation, so `eim fix` uses it again. Pass `auto` to go back to automatic detection.",
+        value_parser = parse_python_executable
+    )]
+    pub python_executable: Option<String>,
 }
 
 impl IntoIterator for InstallArgs {
@@ -458,6 +466,10 @@ impl IntoIterator for InstallArgs {
                 "force_python_env_upgrade".to_string(),
                 self.force_python_env_upgrade.map(Into::into),
             ),
+            (
+                "python_executable".to_string(),
+                self.python_executable.map(Into::into),
+            ),
         ]
         .into_iter()
     }
@@ -471,5 +483,50 @@ fn is_valid_python_version(s: &str) -> Result<String, String> {
             "Invalid Python version format: '{}'. Expected format is like 'python313'.",
             s
         ))
+    }
+}
+
+fn parse_python_executable(s: &str) -> Result<String, String> {
+    if s == idf_im_lib::python_utils::PYTHON_EXECUTABLE_AUTO {
+        return Ok(s.to_string());
+    }
+    idf_im_lib::python_utils::validate_python_executable_path(s).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_is_accepted() {
+        assert_eq!(parse_python_executable("auto").unwrap(), "auto");
+    }
+
+    #[test]
+    fn missing_path_is_rejected() {
+        assert!(parse_python_executable("/no/such/python3").is_err());
+    }
+
+    #[test]
+    fn flag_reaches_settings_iterator() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("python3");
+        std::fs::write(&file, "").unwrap();
+        let cli = Cli::try_parse_from([
+            "eim",
+            "install",
+            "--python-executable",
+            file.to_str().unwrap(),
+        ])
+        .unwrap();
+        let Some(Commands::Install(args)) = cli.command else {
+            panic!("not install")
+        };
+        let value = args
+            .into_iter()
+            .find(|(k, _)| k == "python_executable")
+            .and_then(|(_, v)| v)
+            .unwrap();
+        assert!(value.to_string().ends_with("python3"));
     }
 }

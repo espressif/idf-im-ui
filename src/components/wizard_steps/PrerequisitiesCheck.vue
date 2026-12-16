@@ -28,14 +28,16 @@
             {{ shell_failed ? t('common.prerequisites.shellFailed') : t('common.prerequisites.verificationError') }}
           </p>
           <p class="hint">{{ t('common.prerequisites.verificationFailedHint') }}</p>
-          <n-button @click="nextstep" type="warning" data-id="skip-prerequisites-button">
+          <n-button @click="continueToNextStep" type="warning" :disabled="pythonBlocking"
+            data-id="skip-prerequisites-button">
             {{ t('common.prerequisites.skipCheck') }}
           </n-button>
         </div>
 
         <!-- All prerequisites satisfied -->
         <div v-else-if="missing_prerequisities.length === 0">
-          <n-button @click="nextstep" type="primary" data-id="prerequisites-continue-button">
+          <n-button @click="continueToNextStep" type="primary" :disabled="pythonBlocking"
+            data-id="prerequisites-continue-button">
             {{ t('prerequisitiesCheck.actions.continue') }}
           </n-button>
         </div>
@@ -62,6 +64,9 @@
         </n-button>
       </div>
 
+      <PythonExecutableSelect
+        :initially-expanded="wizardStore.pythonSectionExpanded"
+        @update:blocking="pythonBlocking = $event" />
     </div>
   </div>
 </template>
@@ -71,14 +76,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useI18n } from 'vue-i18n';
 import { NButton, NSpin, NProgress, NCard } from 'naive-ui' // Added NCard here
-import { useAppStore, useMirrorsStore } from '../../store'
+import { useAppStore, useMirrorsStore, useWizardStore } from '../../store'
+import PythonExecutableSelect from './PythonExecutableSelect.vue'
 
 export default {
   name: 'PrerequisitiesCheck',
   props: {
     nextstep: Function
   },
-  components: { NButton, NSpin, NProgress, NCard }, // Added NCard here
+  components: { NButton, NSpin, NProgress, NCard, PythonExecutableSelect }, // Added NCard here
   setup() {
     const { t } = useI18n()
     return { t }
@@ -95,18 +101,27 @@ export default {
     os: undefined,
     appStore: useAppStore(),
     mirrorsStore: useMirrorsStore(),
+    wizardStore: useWizardStore(),
+    autoAdvanceAllowed: true,
+    pythonBlocking: false,
     unlistenInstallComplete: null
   }),
   watch: {
     missing_prerequisities(newValue) {
       // Auto-navigate when all prerequisites pass AND we were able to verify
       // Don't auto-navigate if we couldn't verify (shell failed or other error)
-      if (this.did_the_check_run && newValue.length === 0 && !this.loading && this.nextstep && this.can_verify) {
+      if (this.did_the_check_run && newValue.length === 0 && !this.loading && this.nextstep
+        && this.can_verify && this.autoAdvanceAllowed && !this.pythonBlocking) {
         this.nextstep();
       }
     }
   },
   methods: {
+    continueToNextStep() {
+      this.wizardStore.stayOnPrerequisites = false;
+      this.wizardStore.pythonSectionExpanded = false;
+      this.nextstep();
+    },
     get_prerequisities_list: async function () {
       this.all_prerequisities = await invoke("get_prerequisites", {});
       this.display_prerequisities = this.all_prerequisities.map(p => ({
@@ -164,6 +179,7 @@ export default {
       await this.check_prerequisites();
     });
 
+    this.autoAdvanceAllowed = !this.wizardStore.stayOnPrerequisites && !this.wizardStore.pythonSectionExpanded;
     await this.get_os();
     await this.check_prerequisites();
 

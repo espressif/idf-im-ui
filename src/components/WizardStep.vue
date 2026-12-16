@@ -148,6 +148,9 @@ export default {
       // 2. We're not in the installation or completion steps (currentStep < totalSteps - 1)
       // 3. We're not trying to navigate to a step after our current position
       if (this.currentStep > stepNumber && this.currentStep < this.totalSteps - 1) {
+        if (stepNumber === 1) {
+          this.store.stayOnPrerequisites = true;
+        }
         this.store.goToStep(stepNumber);
       }
     },

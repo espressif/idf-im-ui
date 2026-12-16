@@ -621,6 +621,46 @@ fn remove_python_venv(venv_path: &Path) {
     }
 }
 
+/// Returns the canonical `sys.base_prefix` of `python`, or `None` if it does not run.
+fn python_base_prefix(python: &str) -> Option<PathBuf> {
+    let out = execute_command_direct(python, &["-c", "import sys; print(sys.base_prefix)"]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let prefix = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if prefix.is_empty() {
+        return None;
+    }
+    Some(fs::canonicalize(&prefix).unwrap_or_else(|_| PathBuf::from(prefix)))
+}
+
+/// Deletes the virtual environment if another interpreter created it.
+///
+/// `python -m venv` on an existing environment rewrites `pyvenv.cfg` but keeps the old
+/// `bin/python` links, so the environment would keep running the old interpreter.
+fn remove_venv_if_interpreter_changed(
+    venv_path: &Path,
+    venv_python: &Path,
+    python_executable: &str,
+) {
+    if !venv_path.exists() {
+        return;
+    }
+    let Some(wanted) = python_base_prefix(python_executable) else {
+        return;
+    };
+    let current = python_base_prefix(&venv_python.to_string_lossy());
+    if current.as_ref() != Some(&wanted) {
+        info!(
+            "The Python virtual environment at {} was created with another interpreter ({}). Recreating it with {}",
+            venv_path.display(),
+            current.map_or_else(|| "not runnable".to_string(), |p| p.display().to_string()),
+            python_executable
+        );
+        remove_python_venv(venv_path);
+    }
+}
+
 /// Creates the virtual environment (if needed) and installs every requirements file.
 ///
 /// `upgrade` is passed through to pip: a rebuilt environment is resolved fresh against
@@ -675,6 +715,40 @@ fn populate_venv(
     Ok(())
 }
 
+/// Per-run choices for [`install_python_env`].
+#[derive(Debug, Clone)]
+pub struct PythonEnvOptions<'a> {
+    /// PyPI mirror URL, used as an extra index after the Espressif index.
+    pub pypi_mirror: &'a Option<String>,
+    /// Whether to pass `--upgrade` to pip on the first attempt. `None` behaves like `Some(true)`.
+    pub force_upgrade: Option<bool>,
+    /// Interpreter that creates the virtual environment. `None` selects the Python EIM
+    /// installed, then automatic detection.
+    pub python_executable: Option<&'a str>,
+}
+
+/// Selects the interpreter that creates the ESP-IDF virtual environment.
+///
+/// A selected interpreter that does not run is an error. EIM does not fall back to
+/// the Python it installed or to automatic detection in that case.
+fn resolve_venv_python(idf_tools_path: &Path, selected: Option<&str>) -> Result<String, String> {
+    if let Some(python) = selected {
+        if is_python3(python) {
+            info!("Using the selected Python interpreter: {}", python);
+            return Ok(python.to_string());
+        }
+        return Err(format!(
+            "The selected Python interpreter does not run: {}\nFix: Pass the path of a working Python 3.10 to 3.15 interpreter, or pass --python-executable auto to use automatic detection.\nDocs: https://docs.espressif.com/projects/idf-im-ui/en/latest/troubleshooting.html#eim-e201",
+            python
+        ));
+    }
+    let python_installed_by_us = idf_tools_path.join("python").join("python");
+    if is_python3(python_installed_by_us.to_str().unwrap()) {
+        return Ok(python_installed_by_us.display().to_string());
+    }
+    Ok(detect_default_python().unwrap_or_else(|_| "python3".to_string()))
+}
+
 /// Installs or updates the Python virtual environment for a specific ESP-IDF version.
 ///
 /// The existing virtual environment is kept and pip runs against it. By default
@@ -697,9 +771,8 @@ fn populate_venv(
 ///   These correspond to files like `requirements_esp_gh_action.txt`.
 /// * `offline_archive_dir` - Optional path to offline archive directory containing
 ///   pre-downloaded wheels and constraints files.
-/// * `pypi_mirror` - Optional PyPI mirror URL.
-/// * `force_upgrade` - Whether to pass `--upgrade` to pip on the first attempt. `None`
-///   behaves like `Some(true)`.
+/// * `options` - PyPI mirror, pip upgrade behavior, and the interpreter that creates the
+///   virtual environment. See [`PythonEnvOptions`].
 ///
 /// # Returns
 ///
@@ -713,8 +786,7 @@ pub async fn install_python_env(
     idf_tools_path: &Path,
     features: &[String],
     offline_archive_dir: Option<&Path>,
-    pypi_mirror: &Option<String>,
-    force_upgrade: &Option<bool>,
+    options: &PythonEnvOptions<'_>,
 ) -> Result<(), String> {
     let mut offline_mode = false;
     let venv_path = paths.python_venv_path.clone();
@@ -725,14 +797,8 @@ pub async fn install_python_env(
         debug!("No offline archive directory provided, skipping copying contents.");
     }
 
-    // first lets try if we installed python as part of prerequisites installation, if not we will fallback to system python
-    let python_installed_by_us = idf_tools_path.join("python").join("python");
-
-    let python_executable = if is_python3(python_installed_by_us.to_str().unwrap()) {
-        python_installed_by_us.display().to_string()
-    } else {
-        detect_default_python().unwrap_or_else(|_| "python3".to_string())
-    };
+    let python_executable = resolve_venv_python(idf_tools_path, options.python_executable)?;
+    remove_venv_if_interpreter_changed(&venv_path, &paths.python_path, &python_executable);
 
     // install the requirements
     let mut requirements_file_list = vec![];
@@ -821,8 +887,8 @@ pub async fn install_python_env(
         &requirements_file_list,
         &constraint_file,
         &wheel_dir,
-        pypi_mirror,
-        force_upgrade.unwrap_or(true),
+        options.pypi_mirror,
+        options.force_upgrade.unwrap_or(true),
     ) {
         warn!(
             "Python environment reuse failed; deleting the virtual environment and retrying with a full reinstall: {}",
@@ -835,7 +901,7 @@ pub async fn install_python_env(
             &requirements_file_list,
             &constraint_file,
             &wheel_dir,
-            pypi_mirror,
+            options.pypi_mirror,
             true,
         )?;
     }
@@ -1370,6 +1436,51 @@ pub fn where_non_alias(name: &str) -> Option<PathBuf> {
     where_all_non_alias(name).into_iter().next()
 }
 
+/// Value of `python_executable` that selects automatic interpreter detection.
+pub const PYTHON_EXECUTABLE_AUTO: &str = "auto";
+
+/// Returns the interpreter that the user selected, or `None` for automatic detection.
+///
+/// `None`, an empty value and [`PYTHON_EXECUTABLE_AUTO`] all select automatic detection.
+pub fn selected_python_executable(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| !v.trim().is_empty() && *v != PYTHON_EXECUTABLE_AUTO)
+}
+
+/// Why a `--python-executable` value was rejected before any check ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PythonExecutableError {
+    NotFound(String),
+    NotAFile(String),
+    InvalidPath(String),
+}
+
+impl std::fmt::Display for PythonExecutableError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(p) => write!(f, "Python interpreter not found: {p}"),
+            Self::NotAFile(p) => write!(f, "Python interpreter path is not a file: {p}"),
+            Self::InvalidPath(e) => write!(f, "Invalid Python interpreter path: {e}"),
+        }
+    }
+}
+
+/// Returns `path` as an absolute path if it names an existing file.
+///
+/// Symlinks are kept: a Homebrew `bin/python3.12` link must keep working after
+/// Homebrew replaces the versioned keg it points to.
+pub fn validate_python_executable_path(path: &str) -> Result<String, PythonExecutableError> {
+    let absolute = crate::to_absolute_path(path)
+        .map_err(|e| PythonExecutableError::InvalidPath(e.to_string()))?;
+    let candidate = Path::new(&absolute);
+    if !candidate.exists() {
+        return Err(PythonExecutableError::NotFound(absolute));
+    }
+    if !candidate.is_file() {
+        return Err(PythonExecutableError::NotAFile(absolute));
+    }
+    Ok(absolute)
+}
+
 /// Detects the best available Python 3 interpreter on the system.
 ///
 /// Search order:
@@ -1549,4 +1660,90 @@ pub fn run_idf_tools() -> ExitCode {
         println!("name: {result}");
     });
     ExitCode::from(interp.run(|_vm| result))
+}
+
+#[cfg(test)]
+mod python_executable_tests {
+    use super::*;
+
+    #[test]
+    fn auto_none_and_empty_select_detection() {
+        assert_eq!(selected_python_executable(None), None);
+        assert_eq!(selected_python_executable(Some("")), None);
+        assert_eq!(selected_python_executable(Some("  ")), None);
+        assert_eq!(
+            selected_python_executable(Some(PYTHON_EXECUTABLE_AUTO)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_path_is_selected() {
+        assert_eq!(
+            selected_python_executable(Some("/usr/bin/python3.12")),
+            Some("/usr/bin/python3.12")
+        );
+        assert_eq!(selected_python_executable(Some("./auto")), Some("./auto"));
+    }
+
+    #[test]
+    fn existing_file_is_accepted_and_made_absolute() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("python3");
+        std::fs::write(&file, "").unwrap();
+        let absolute = validate_python_executable_path(file.to_str().unwrap()).unwrap();
+        assert!(Path::new(&absolute).is_absolute());
+        assert!(absolute.ends_with("python3"));
+    }
+
+    #[test]
+    fn missing_file_is_rejected() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let missing = dir.path().join("no-python");
+        assert!(matches!(
+            validate_python_executable_path(missing.to_str().unwrap()),
+            Err(PythonExecutableError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn directory_is_rejected() {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert!(matches!(
+            validate_python_executable_path(dir.path().to_str().unwrap()),
+            Err(PythonExecutableError::NotAFile(_))
+        ));
+    }
+
+    #[test]
+    fn selected_interpreter_that_does_not_run_is_an_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let fake = dir.path().join("python3");
+        std::fs::write(&fake, "").unwrap();
+        let err = resolve_venv_python(dir.path(), Some(fake.to_str().unwrap())).unwrap_err();
+        assert!(err.contains("--python-executable auto"));
+    }
+
+    #[test]
+    fn venv_is_kept_when_the_target_interpreter_does_not_run() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let venv = dir.path().join("venv");
+        std::fs::create_dir_all(&venv).unwrap();
+        let fake = dir.path().join("python3");
+        std::fs::write(&fake, "").unwrap();
+        remove_venv_if_interpreter_changed(&venv, &venv.join("python"), fake.to_str().unwrap());
+        assert!(venv.exists());
+    }
+
+    #[test]
+    fn venv_with_a_broken_interpreter_is_removed() {
+        let Ok(python) = detect_default_python() else {
+            return;
+        };
+        let dir = tempfile::TempDir::new().unwrap();
+        let venv = dir.path().join("venv");
+        std::fs::create_dir_all(&venv).unwrap();
+        remove_venv_if_interpreter_changed(&venv, &venv.join("no-python"), &python);
+        assert!(!venv.exists());
+    }
 }

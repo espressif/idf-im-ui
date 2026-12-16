@@ -8,9 +8,13 @@
             :description="python_sane ? t('pythonSanitycheck.status.ready.description') : t('pythonSanitycheck.status.setupRequired.description')"
             data-id="python-check-result">
             <template #footer>
+              <p v-if="selectedPython" class="selected-python" data-id="python-selected-path">
+                {{ t('pythonSanitycheck.selectedInterpreter', { path: selectedPython }) }}
+              </p>
               <CheckResultsList :items="checkResults" data-id="python-check-list" />
               <div class="action-buttons" data-id="python-action-buttons">
-                <div v-if="!python_sane && os === 'windows'" class="install-section" data-id="python-install-section">
+                <div v-if="!python_sane && os === 'windows' && !selectedPython" class="install-section"
+                  data-id="python-install-section">
                   <n-button @click="install_python" type="warning" :loading="installing_python" :disabled="loading"
                     data-id="install-python-button">
                     {{ installing_python ? t('pythonSanitycheck.actions.installingPython') : t('pythonSanitycheck.actions.installPython') }}
@@ -23,6 +27,10 @@
                 </n-button>
                 <n-button v-if="!python_sane" @click="check_python_sanity" type="primary" data-id="recheck-python-button">
                   {{ t('pythonSanitycheck.actions.recheckInstallation') }}
+                </n-button>
+                <n-button v-if="!python_sane" @click="select_python_executable"
+                  data-id="select-python-executable-button">
+                  {{ t('pythonSanitycheck.actions.selectInterpreter') }}
                 </n-button>
               </div>
             </template>
@@ -50,7 +58,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event";
 import { NButton, NSpin } from 'naive-ui'
 import { useI18n } from 'vue-i18n';
-import { useAppStore } from '../../store'
+import { useAppStore, useWizardStore } from '../../store'
 import CheckResultsList from '../CheckResultsList.vue'
 
 export default {
@@ -69,7 +77,9 @@ export default {
     python_sane: false,
     checkResults: [],
     installing_python: false,
+    selectedPython: "",
     appStore: useAppStore(),
+    wizardStore: useWizardStore(),
     _unlistenPythonInstall: null,
   }),
   watch: {
@@ -82,18 +92,26 @@ export default {
     }
   },
   methods: {
-    check_python_sanity: function () {
+    check_python_sanity: async function () {
       this.loading = true;
-      invoke("python_sanity_check", {}).then((results) => {
+      try {
+        this.selectedPython = await invoke("get_python_executable");
+        const args = this.selectedPython ? { python: this.selectedPython } : {};
+        const results = await invoke("python_sanity_check", args);
         this.checkResults = results || [];
         this.python_sane = this.checkResults.length > 0 && this.checkResults.every((r) => r.passed);
-      }).catch((error) => {
+      } catch (error) {
         console.error("Python sanity check failed:", error);
         this.checkResults = [];
         this.python_sane = false;
-      }).finally(() => {
+      } finally {
         this.loading = false;
-      });
+      }
+    },
+    select_python_executable: function () {
+      this.wizardStore.pythonSectionExpanded = true;
+      this.wizardStore.stayOnPrerequisites = true;
+      this.wizardStore.goToStep(1);
     },
     get_os: function () {
       this.appStore.getOs().then((os) => {
@@ -196,6 +214,12 @@ export default {
 
 .install-section {
   text-align: center;
+}
+
+.selected-python {
+  color: #374151;
+  font-family: monospace;
+  word-break: break-all;
 }
 
 .install-note {

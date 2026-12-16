@@ -1382,6 +1382,8 @@ pub async fn start_simple_setup(app_handle: tauri::AppHandle) -> Result<(), Stri
 async fn run_simple_setup(app_handle: tauri::AppHandle) -> Result<(), String> {
     let _app_state = app_handle.state::<crate::gui::app_state::AppState>();
     app_state::set_is_simple_installation(&app_handle, true)?;
+    // The Python interpreter override is an expert-wizard option only.
+    update_settings(&app_handle, |settings| settings.python_executable = None)?;
     println!("Starting simple setup");
     let settings = match get_locked_settings(&app_handle) {
         Ok(s) => s,
@@ -2380,6 +2382,7 @@ async fn run_offline_installation(
 ) -> Result<(), String> {
     // Set installation flag
     set_installation_status(&app_handle, true)?;
+    update_settings(&app_handle, |settings| settings.python_executable = None)?;
 
     // Validate archives
     if archives.is_empty() {
@@ -2661,7 +2664,7 @@ async fn run_offline_installation(
             info!("Tools dir set to: {:?}", tools_dir);
             info!("Archive dir path: {:?}", offline_archive_dir.path());
 
-            match install_prerequisites_offline(&offline_archive_dir, tools_dir).await {
+            match install_prerequisites_offline(&offline_archive_dir, tools_dir, None).await {
                 Ok(_) => {
                     emit_log_message(
                         &app_handle,
@@ -3660,6 +3663,7 @@ async fn run_simple_offline_setup(
     version: String,
     drive: Option<String>,
 ) -> Result<String, String> {
+    update_settings(&app_handle, |settings| settings.python_executable = None)?;
     let platform = idf_im_lib::offline_installer::current_offline_platform()
         .unwrap_or_else(|| "unsupported".to_string());
 

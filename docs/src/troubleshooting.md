@@ -107,7 +107,11 @@ Supported interpreters for a normal install are Python **3.10, 3.11, 3.12, 3.13,
 
 ### EIM-E201: Python sanity check failed {#eim-e201}
 
-**What you see:** `Python sanity check failed. See the [FAIL] entries above for details.`
+**What you see:** one of
+
+- `Python sanity check failed. See the [FAIL] entries above for details.`
+- `EIM does not try another Python interpreter when one is selected with --python-executable, a configuration file, or the value stored with the installation.`
+- `The selected Python interpreter does not run`
 
 Each failed check is a `[FAIL]` line followed by `Hint:`.
 
@@ -117,7 +121,9 @@ Each failed check is a `[FAIL]` line followed by `Hint:`.
 
 On macOS, a GUI launch does not load your shell `PATH`. Finder starts EIM from `launchd`, which does not read `.zprofile` or `.zshrc`, so the GUI can see `/usr/bin/python3` (often 3.9) while a terminal sees Homebrew (`/opt/homebrew/bin` or `/usr/local/bin`) or MacPorts (`/opt/local/bin`). Compare `which python3` in the terminal with the version EIM reports. Start the GUI from that terminal with `eim gui`, or install Python from python.org so GUI launches can see it.
 
-When several Pythons are installed, EIM takes the first one with a supported version, in the order listed in the [FAQ](./faq.md#eim-detected-the-wrong-python--multiple-python-installations-found), and checks only that one. Prepend the directory you want, for this terminal only:
+To select the interpreter directly, pass `--python-executable <path>`, or use **Use a specific Python interpreter** on the Prerequisites Check step of the expert wizard. With this option, EIM checks only the selected interpreter and stops if a check fails. Pass a working interpreter, or pass `--python-executable auto` to go back to automatic detection. The value is stored with the installation, so a later `eim fix` uses it again.
+
+When several Pythons are installed, EIM takes the first one with a supported version, in the order listed in the [FAQ](./faq.md#eim-detected-the-wrong-python--multiple-python-installations-found), and checks only that one. As an alternative to `--python-executable`, prepend the directory you want, for this terminal only:
 
 ```bash
 export PATH="/path/to/correct/python/folder:$PATH"
