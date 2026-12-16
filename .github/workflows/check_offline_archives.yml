@@ -1,0 +1,422 @@
+name: Check Offline Installer Archives
+
+on:
+  schedule:
+    - cron: "30 4 * * *" # Daily at 04:30 UTC (after nightly build and debug purge)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview missing archive report in step summary without posting to Mattermost or opening approval"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: check-offline-archives
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check Published Offline Archives
+    if: github.repository == 'espressif/idf-im-ui'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      has_missing: ${{ steps.compare.outputs.has_missing || 'false' }}
+      missing_count: ${{ steps.compare.outputs.missing_count || '0' }}
+      primary_version: ${{ steps.compare.outputs.primary_version || '' }}
+      release_branch: ${{ steps.release-info.outputs.release_branch || '' }}
+      title: ${{ steps.compare.outputs.title || '' }}
+      body: ${{ steps.compare.outputs.body || '' }}
+
+    steps:
+      - name: Check for active offline builds
+        id: active-check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          ACTIVE_OFFLINE_URL=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow build_offline_installer_archives.yaml \
+            --limit 10 \
+            --json status,url \
+            --jq '[.[] | select(.status == "in_progress" or .status == "queued" or .status == "waiting")][0].url // empty')
+
+          ACTIVE_RELEASE_URL=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow build.yaml \
+            --event release \
+            --limit 10 \
+            --json status,url \
+            --jq '[.[] | select(.status == "in_progress" or .status == "queued" or .status == "waiting")][0].url // empty')
+
+          ACTIVE_URL="${ACTIVE_OFFLINE_URL:-$ACTIVE_RELEASE_URL}"
+          if [ -n "$ACTIVE_URL" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+            echo "active_url=${ACTIVE_URL}" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Offline Archive Check Skipped"
+              echo ""
+              echo "An offline archive build is already active: ${ACTIVE_URL}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve latest release branch and check builder artifacts
+        id: release-info
+        if: steps.active-check.outputs.active != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          LATEST_TAG=$(gh release list \
+            --repo "$GITHUB_REPOSITORY" \
+            --exclude-drafts \
+            --exclude-pre-releases \
+            --limit 20 \
+            --json tagName \
+            --jq '[.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))][0].tagName // empty')
+
+          RELEASE_BRANCH=""
+          BRANCH_NOTE=""
+          if [ -n "$LATEST_TAG" ] && gh api "/repos/${GITHUB_REPOSITORY}/branches/release-${LATEST_TAG}" >/dev/null 2>&1; then
+            RELEASE_BRANCH="release-${LATEST_TAG}"
+          else
+            RELEASE_BRANCH=$(gh api --paginate "/repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/release-v" \
+              --jq '.[].ref | sub("^refs/heads/"; "") | select(test("^release-v[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+              | jq -R -s -r 'split("\n") | map(select(length > 0)) | sort_by(sub("^release-v"; "") | split(".") | map(tonumber)) | last // empty')
+            if [ -n "$RELEASE_BRANCH" ]; then
+              BRANCH_NOTE="Branch \`release-${LATEST_TAG:-unknown}\` was not found. Using fallback branch \`${RELEASE_BRANCH}\`."
+            else
+              RELEASE_BRANCH="master"
+              BRANCH_NOTE="No \`release-v*\` branch was found. Using fallback branch \`master\`."
+            fi
+          fi
+
+          BUILDER_WARNING=""
+          WORKFLOW_ID=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows" \
+            --jq '.workflows[] | select(.name == "Unified Build Workflow") | .id')
+
+          BUILDER_RUN_ID=""
+          if [ -n "$WORKFLOW_ID" ]; then
+            BUILDER_RUN_ID=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW_ID}/runs?event=release&status=completed&per_page=10" \
+              --jq '[.workflow_runs[] | select(.display_title | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | first | .id // empty')
+          fi
+
+          if [ -z "$BUILDER_RUN_ID" ]; then
+            BUILDER_WARNING="No completed release run of Unified Build Workflow was found for \`offline_installer_builder\` artifacts."
+          else
+            ARTIFACTS_JSON=$(gh api --paginate "/repos/${GITHUB_REPOSITORY}/actions/runs/${BUILDER_RUN_ID}/artifacts?per_page=100" \
+              | jq -s '[.[].artifacts[] | select(.name | startswith("offline_installer_builder-"))]')
+
+            MISSING_BUILDERS=$(jq -r -n --argjson arts "$ARTIFACTS_JSON" '
+              ["linux-x64", "linux-aarch64", "windows-x64", "macos-aarch64", "macos-x64"] as $platforms
+              | [ $platforms[] as $p
+                  | select(($arts | any((.name | startswith("offline_installer_builder-" + $p + "-")) and (.expired == false))) | not)
+                  | $p
+                ] | join(", ")
+            ')
+
+            if [ -n "$MISSING_BUILDERS" ]; then
+              BUILDER_WARNING="Latest release run \`${BUILDER_RUN_ID}\` lacks non-expired \`offline_installer_builder\` artifacts for: ${MISSING_BUILDERS}. Cut a new EIM release or pass a valid \`run_id\` manually."
+            fi
+          fi
+
+          echo "release_branch=${RELEASE_BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "branch_note=${BRANCH_NOTE}" >> "$GITHUB_OUTPUT"
+          echo "builder_run_id=${BUILDER_RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "builder_warning=${BUILDER_WARNING}" >> "$GITHUB_OUTPUT"
+
+      - name: Compare manifests and build Mattermost message
+        id: compare
+        if: steps.active-check.outputs.active != 'true'
+        shell: bash
+        env:
+          RELEASE_BRANCH: ${{ steps.release-info.outputs.release_branch }}
+          BRANCH_NOTE: ${{ steps.release-info.outputs.branch_note }}
+          BUILDER_RUN_ID: ${{ steps.release-info.outputs.builder_run_id }}
+          BUILDER_WARNING: ${{ steps.release-info.outputs.builder_warning }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/build_offline_installer_archives.yaml
+        run: |
+          set -euo pipefail
+
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://dl.espressif.com/dl/esp-idf/idf_versions.json" \
+            -o idf_versions.json
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://dl.espressif.com/dl/eim/offline_archives.json" \
+            -o offline_archives.json
+
+          GAPS_JSON=$(jq -n \
+            --slurpfile idf idf_versions.json \
+            --slurpfile archives offline_archives.json '
+            ["linux-x64", "linux-aarch64", "windows-x64", "macos-aarch64", "macos-x64"] as $platforms
+            | ($idf[0].VERSIONS // [])
+            | map(
+                select(
+                  ((.end_of_life // false) | not)
+                  and ((.pre_release // false) | not)
+                  and ((.old // false) | not)
+                  and (.name != "latest")
+                )
+                | .name
+              )
+            | unique
+            | ($archives[0] // []) as $arch
+            | map(
+                . as $v
+                | ($arch
+                   | map(
+                       select(
+                         .version == $v
+                         and .status == "success"
+                         and ((.size // 0) > 0)
+                         and (((.filename // "") | length) > 0)
+                       )
+                       | .platform
+                     )
+                   | unique
+                  ) as $present
+                | ($platforms - $present) as $missing
+                | select(($missing | length) > 0)
+                | {
+                    version: $v,
+                    present_count: (($platforms | length) - ($missing | length)),
+                    total_platforms: ($platforms | length),
+                    missing_platforms: $missing
+                  }
+              )
+            | sort_by([
+                (if .present_count == 0 then 0 else 1 end),
+                (.version | ltrimstr("v") | split(".") | map(-(tonumber? // 0)))
+              ])
+          ')
+
+          MISSING_COUNT=$(jq 'length' <<< "$GAPS_JSON")
+          echo "missing_count=${MISSING_COUNT}" >> "$GITHUB_OUTPUT"
+
+          if [ "$MISSING_COUNT" -eq 0 ]; then
+            echo "has_missing=false" >> "$GITHUB_OUTPUT"
+            echo "primary_version=" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Offline Archive Check Passed"
+              echo ""
+              echo "All current stable ESP-IDF versions have published archives for all 5 platforms."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          PRIMARY_VERSION=$(jq -r '.[0].version' <<< "$GAPS_JSON")
+          VERSION_LIST=$(jq -r 'map(.version) | join(", ")' <<< "$GAPS_JSON")
+          TITLE="Missing EIM Offline Archives (${VERSION_LIST})"
+
+          GAP_LINES=$(jq -r '
+            .[] |
+            if .present_count == 0 then
+              "- **`\(.version)`**: all \(.total_platforms) platforms missing"
+            else
+              "- **`\(.version)`**: \(.present_count)/\(.total_platforms) platforms present; missing `\(.missing_platforms | join("`, `"))`"
+            end
+          ' <<< "$GAPS_JSON")
+
+          CLI_COMMANDS=$(jq -r --arg repo "$GITHUB_REPOSITORY" --arg branch "$RELEASE_BRANCH" '
+            .[] |
+            "gh workflow run build_offline_installer_archives.yaml \\\n  --repo \($repo) \\\n  --ref \($branch) \\\n  -f idf_version=\(.version) \\\n  -f purge_all=false \\\n  -f debug=false"
+          ' <<< "$GAPS_JSON" | awk 'NR > 1 && /^gh / { print "" } { print }')
+
+          BODY=$(cat <<EOF
+          The daily offline archive check found missing or incomplete EIM offline archives:
+
+          ${GAP_LINES}
+
+          **Target release branch:** \`${RELEASE_BRANCH}\`
+          EOF
+          )
+
+          if [ -n "$BUILDER_RUN_ID" ]; then
+            BODY+=$'\n'"**Resolved builder run ID:** \`${BUILDER_RUN_ID}\`"
+          fi
+
+          if [ -n "$BRANCH_NOTE" ]; then
+            BODY+=$'\n\n'"**Branch note:** ${BRANCH_NOTE}"
+          fi
+
+          if [ -n "$BUILDER_WARNING" ]; then
+            BODY+=$'\n\n'"**Warning:** ${BUILDER_WARNING}"
+          fi
+
+          BODY+=$(cat <<EOF
+
+
+          **Start the build with one-click approval:**
+          1. Open the [waiting workflow run](${RUN_URL}).
+          2. Click **Review deployments**, select \`offline-installer-release\`, and click **Approve and deploy**.
+
+          Approving starts \`build_offline_installer_archives.yaml\` for \`${PRIMARY_VERSION}\` on \`${RELEASE_BRANCH}\` (\`purge_all=false\`).
+          EOF
+          )
+
+          if [ "$MISSING_COUNT" -gt 1 ]; then
+            BODY+=$'\n'"Multiple versions are missing. Approving starts \`${PRIMARY_VERSION}\` first. Use the CLI commands below or the next daily run for the remaining versions."
+          fi
+
+          BODY+=$(cat <<EOF
+
+
+          **Manual fallback ([open workflow page](${WORKFLOW_URL})):**
+          \`\`\`bash
+          ${CLI_COMMANDS}
+          \`\`\`
+          EOF
+          )
+
+          echo "has_missing=true" >> "$GITHUB_OUTPUT"
+          echo "primary_version=${PRIMARY_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "body<<EOF_MATTERMOST_BODY"
+            printf '%s\n' "$BODY"
+            echo "EOF_MATTERMOST_BODY"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## ${TITLE}"
+            echo ""
+            printf '%s\n' "$BODY"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  notify:
+    name: Notify Mattermost
+    needs: [check]
+    if: needs.check.outputs.has_missing == 'true' && inputs.dry_run != true
+    uses: ./.github/workflows/notify_mattermost.yml
+    with:
+      title: ${{ needs.check.outputs.title }}
+      body: ${{ needs.check.outputs.body }}
+      username: EIM Offline Archive Monitor
+      icon_emoji: package
+    secrets: inherit
+
+  dispatch-offline-build:
+    name: Approve and Start Offline Build
+    needs: [check]
+    if: needs.check.outputs.has_missing == 'true' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    environment: offline-installer-release
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      dispatched: ${{ steps.dispatch.outputs.dispatched || 'false' }}
+      confirm_title: ${{ steps.dispatch.outputs.confirm_title || '' }}
+      confirm_body: ${{ steps.dispatch.outputs.confirm_body || '' }}
+
+    steps:
+      - name: Dispatch offline archive build
+        id: dispatch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ needs.check.outputs.release_branch }}
+          PRIMARY_VERSION: ${{ needs.check.outputs.primary_version }}
+          FALLBACK_ACTOR: ${{ github.actor }}
+          WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/build_offline_installer_archives.yaml
+        run: |
+          set -euo pipefail
+
+          ACTIVE_URL=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow build_offline_installer_archives.yaml \
+            --limit 10 \
+            --json status,url \
+            --jq '[.[] | select(.status == "in_progress" or .status == "queued" or .status == "waiting")][0].url // empty')
+
+          if [ -n "$ACTIVE_URL" ]; then
+            echo "dispatched=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Dispatch Skipped"
+              echo ""
+              echo "An offline archive build is already active: ${ACTIVE_URL}"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          DISPATCH_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          gh workflow run build_offline_installer_archives.yaml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$RELEASE_BRANCH" \
+            -f idf_version="$PRIMARY_VERSION" \
+            -f purge_all=false \
+            -f debug=false
+
+          DISPATCHED_URL=""
+          for _ in 1 2 3 4 5 6; do
+            sleep 5
+            DISPATCHED_URL=$(gh run list \
+              --repo "$GITHUB_REPOSITORY" \
+              --workflow build_offline_installer_archives.yaml \
+              --event workflow_dispatch \
+              --limit 5 \
+              --json createdAt,url \
+              | jq -r --arg since "$DISPATCH_TIME" '[.[] | select(.createdAt >= $since)][0].url // empty')
+            if [ -n "$DISPATCHED_URL" ]; then
+              break
+            fi
+          done
+
+          if [ -z "$DISPATCHED_URL" ]; then
+            DISPATCHED_URL="$WORKFLOW_URL"
+          fi
+
+          APPROVER=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            --jq '[.[] | select(.state == "approved")][-1].user.login // empty' 2>/dev/null || true)
+          APPROVER="${APPROVER:-$FALLBACK_ACTOR}"
+
+          CONFIRM_TITLE="Offline Archive Build Started (${PRIMARY_VERSION})"
+          CONFIRM_BODY=$(cat <<EOF
+          Approved by \`${APPROVER}\`.
+
+          - **IDF version:** \`${PRIMARY_VERSION}\`
+          - **Branch:** \`${RELEASE_BRANCH}\`
+          - **Workflow run:** [View Build & Upload Offline Installer Archives](${DISPATCHED_URL})
+          EOF
+          )
+
+          echo "dispatched=true" >> "$GITHUB_OUTPUT"
+          echo "confirm_title=${CONFIRM_TITLE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "confirm_body<<EOF_CONFIRM_BODY"
+            printf '%s\n' "$CONFIRM_BODY"
+            echo "EOF_CONFIRM_BODY"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## ${CONFIRM_TITLE}"
+            echo ""
+            printf '%s\n' "$CONFIRM_BODY"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  notify-dispatched:
+    name: Notify Mattermost (Build Started)
+    needs: [check, dispatch-offline-build]
+    if: success() && needs.dispatch-offline-build.outputs.dispatched == 'true'
+    uses: ./.github/workflows/notify_mattermost.yml
+    with:
+      title: ${{ needs.dispatch-offline-build.outputs.confirm_title }}
+      body: ${{ needs.dispatch-offline-build.outputs.confirm_body }}
+      username: EIM Offline Archive Monitor
+      icon_emoji: rocket
+    secrets: inherit
