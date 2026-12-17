@@ -1068,7 +1068,7 @@ jobs:
         shell: bash
 
       - name: Install .NET 8 SDK and AzureSignTool
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           mkdir dotnet
@@ -1083,7 +1083,7 @@ jobs:
           cd ..
 
       - name: Sign Windows Binary
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           $exePath = Join-Path $PWD "release_cli\${{ matrix.package_name }}\eim.exe"
@@ -1103,7 +1103,7 @@ jobs:
             "$exePath"
 
       - name: Verify Signature
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           $exePath = Join-Path $PWD "release_cli\${{ matrix.package_name }}\eim.exe"
@@ -1201,7 +1201,7 @@ jobs:
         shell: bash
 
       - name: Sign Windows offline_installer_builder Binary
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           $exePath = Join-Path $PWD "release_cli\${{ matrix.package_name }}\offline_installer_builder.exe"
@@ -1221,7 +1221,7 @@ jobs:
             "$exePath"
 
       - name: Verify offline_installer_builder Signature
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           $exePath = Join-Path $PWD "release_cli\${{ matrix.package_name }}\offline_installer_builder.exe"
@@ -1362,7 +1362,7 @@ jobs:
         run: yarn install
 
       - name: Import macOS codesign certs
-        if: startsWith(matrix.os, 'macos')
+        if: startsWith(matrix.os, 'macos') && github.event_name == 'release' && github.event.action == 'created'
         uses: apple-actions/import-codesign-certs@v7
         with:
           p12-file-base64: ${{ secrets.MACOS_CS_CERTIFICATE }}
@@ -1393,7 +1393,7 @@ jobs:
           Get-Content "src-tauri/Cargo.toml"
 
       - name: Build GUI (macOS) - release
-        if: startsWith(matrix.os, 'macos') && github.event_name == 'release'
+        if: startsWith(matrix.os, 'macos') && github.event_name == 'release' && github.event.action == 'created'
         env:
           APPLE_ID: ${{ secrets.MACOS_CS_APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.MACOS_CS_APP_SPECIFIC_PASSWORD }}
@@ -1408,12 +1408,12 @@ jobs:
           unset PKG_CONFIG_PATH && export ZLIB_STATIC=1 && export LZMA_API_STATIC=1 && export LIBZ_SYS_STATIC=1 && yarn tauri build
 
       - name: Build GUI (macOS) - non-release
-        if: startsWith(matrix.os, 'macos') && github.event_name != 'release'
+        if: startsWith(matrix.os, 'macos') && !(github.event_name == 'release' && github.event.action == 'created')
         env:
           LIBZ_SYS_STATIC: 1
           ZLIB_STATIC: 1
           APP_INSIGHTS_CONNECTION_STRING: ${{ secrets.APP_INSIGHTS_CONNECTION_STRING }}
-        run: unset PKG_CONFIG_PATH && export ZLIB_STATIC=1 && export LZMA_API_STATIC=1 && export LIBZ_SYS_STATIC=1 && yarn tauri build
+        run: unset PKG_CONFIG_PATH && export ZLIB_STATIC=1 && export LZMA_API_STATIC=1 && export LIBZ_SYS_STATIC=1 && yarn tauri build --no-sign
 
       - name: Build GUI (non-macOS)
         if: ${{ !startsWith(matrix.os, 'macos') }}
@@ -1422,7 +1422,7 @@ jobs:
         run: yarn tauri build
 
       - name: Install .NET 8 SDK and AzureSignTool (GUI)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           mkdir dotnet
@@ -1437,7 +1437,7 @@ jobs:
           cd ..
 
       - name: Sign Windows Binary (GUI)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           $exePath = Join-Path $PWD "src-tauri\target\release\eim.exe"
@@ -1457,7 +1457,7 @@ jobs:
             "$exePath"
 
       - name: Verify Signature (GUI)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name == 'release' && github.event.action == 'created'
         shell: pwsh
         run: |
           $exePath = Join-Path $PWD "src-tauri\target\release\eim.exe"
