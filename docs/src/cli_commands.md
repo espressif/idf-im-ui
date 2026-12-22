@@ -337,9 +337,9 @@ A shell that already sourced the activation script keeps the previous toolchain 
 
 #### Mirrors
 
-`fix` reuses the mirrors recorded in the installation and does not measure mirror latency. `install` and `wizard` pick the fastest reachable mirror by probing the candidates, which costs several seconds; repeating that on every `fix` would only re-derive the mirrors the installation already has, so it is skipped.
+`fix` reuses the mirrors recorded in the installation and does not measure mirror latency. `install` and `wizard` probe the candidates, which costs several seconds. For ESP-IDF Git and PyPI, they pick the fastest reachable mirror. For tools, they prefer `https://github.com` when it is reachable and its latency is within the configured margin of the fastest candidate. If GitHub is unreachable or slower than that margin, they pick the fastest reachable Espressif tools mirror. Repeating that probe on every `fix` would only re-derive the mirrors the installation already has, so `fix` skips it.
 
-Pass `-m, --mirror`, `--idf-mirror` or `--pypi-mirror` to fix an installation against a different mirror than the one it was installed with. If the installation has no stored configuration to recover — for example one registered by an older EIM, or one left behind by a `fix` which failed part way through — `fix` falls back to latency-based selection, exactly as `install` does.
+Pass `-m, --mirror`, `--idf-mirror` or `--pypi-mirror` to fix an installation against a different mirror than the one it was installed with. If the installation has no stored configuration to recover — for example one registered by an older EIM, or one left behind by a `fix` which failed part way through — `fix` falls back to the same automatic selection as `install`.
 
 #### The Python environment
 
