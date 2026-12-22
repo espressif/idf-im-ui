@@ -29,6 +29,10 @@ The simplified installation uses default settings optimized for most users. Whil
 
 The expert installation is a wizard that guides you through the process step by step, allowing you to fine-tune the settings as needed. The wizard sections include:
 
+### Python Interpreter
+
+On the Prerequisites Check step, the **Use a specific Python interpreter (advanced)** section selects the Python that creates the ESP-IDF environment. Type or browse to the Python executable, then click **Verify** to run the Python sanity check on it. This is equivalent to the CLI's `--python-executable` flag and the `python_executable` setting in the configuration file. `eim gui --python-executable <path>` fills in the section. Simplified installation and offline installation ignore this setting and use automatic detection.
+
 ### Target Selection
 
 Choose which Espressif chips you want to develop for. The default "all" option can be deselected to choose specific targets.
@@ -101,4 +105,7 @@ idf_mirror = "https://github.com"
 recurse_submodules = true
 install_all_prerequisites = true
 skip_prerequisites_check = false
+python_executable = "/opt/homebrew/bin/python3.12"
 ```
+
+`python_executable` selects the Python interpreter that creates the ESP-IDF environment. Remove the key, or set it to `"auto"`, to use automatic detection.

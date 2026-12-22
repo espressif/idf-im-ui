@@ -88,7 +88,10 @@ install_all_prerequisites = true
 skip_prerequisites_check = false
 skip_components_download = false
 idf_features = ["ci", "docs"]
+python_executable = "/opt/homebrew/bin/python3.12"
 ```
+
+`python_executable` selects the Python interpreter that creates the ESP-IDF virtual environment. Remove the key, or set it to `"auto"`, to use automatic detection.
 
 Load a configuration file:
 ```bash

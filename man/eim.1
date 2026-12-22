@@ -78,6 +78,10 @@ Name of the folder for tool installations
 Folder name to be used for the python environments. If not provided, it will default to \fIpython\fR.
 
 .TP
+.B \-\-python\-executable \fIPATH\fR
+Path to the Python interpreter that EIM uses to create the ESP-IDF virtual environment, instead of the Python that EIM finds automatically. EIM runs the Python sanity check on this interpreter only and stops if a check fails. The path is stored with the installation, so \fBeim fix\fR uses it again. Pass \fIauto\fR to go back to automatic detection.
+
+.TP
 .B \-\-tools\-json\-file \fITOOLS_JSON_FILE\fR
 Path to tools.json file relative from ESP-IDF installation folder
 

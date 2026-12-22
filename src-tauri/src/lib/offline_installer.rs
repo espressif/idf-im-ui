@@ -127,6 +127,8 @@ pub async fn fetch_offline_archive_manifest(
 ///
 /// * `archive_dir` - Temporary directory containing the offline installation archive
 /// * `tools_dir` - Directory where tools (git, python) should be installed
+/// * `python_executable` - Interpreter selected with `--python-executable`. When set, the
+///   archive Python is never installed.
 ///
 /// # Returns
 ///
@@ -135,6 +137,7 @@ pub async fn fetch_offline_archive_manifest(
 pub async fn install_prerequisites_offline(
     archive_dir: &TempDir,
     tools_dir: PathBuf,
+    python_executable: Option<&str>,
 ) -> Result<(), String> {
     // First check which prerequisites are missing
     let check_result = crate::system_dependencies::check_prerequisites_with_result()
@@ -150,7 +153,7 @@ pub async fn install_prerequisites_offline(
     // Determine what needs to be installed. Git is probed directly as well, so a bundled Git is
     // installed whenever the system one is unusable, regardless of the prerequisite verdict.
     let needs_git = check_result.missing.contains(&"git") || get_git_path().is_err();
-    let needs_python = detect_default_python().is_err();
+    let needs_python = python_executable.is_none() && detect_default_python().is_err();
 
     if !needs_git && !needs_python {
         info!("All prerequisites already present, skipping offline installation");

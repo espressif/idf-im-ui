@@ -227,6 +227,8 @@ pub fn run(
             set_tool_install_folder_name,
             get_cleanup,
             set_cleanup,
+            get_python_executable,
+            set_python_executable,
             get_offline_archives,
             get_available_drives,
             start_simple_offline_setup,

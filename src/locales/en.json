@@ -596,8 +596,10 @@
       "installPython": "Install Python",
       "installingPython": "Installing Python...",
       "continueNext": "Continue to Next Step",
-      "recheckInstallation": "Recheck Python Installation"
+      "recheckInstallation": "Recheck Python Installation",
+      "selectInterpreter": "Select another Python interpreter"
     },
+    "selectedInterpreter": "Checking the selected interpreter: {path}",
     "installNote": "This will install Python with all required components",
     "manualInstall": {
       "title": "Manual Installation Required",
@@ -609,6 +611,14 @@
         "ssl": "SSL support"
       }
     }
+  },
+  "pythonExecutableSelect": {
+    "enableLabel": "Use a specific Python interpreter (advanced)",
+    "warning": "EIM uses this Python to create the ESP-IDF environment, instead of the Python that it finds automatically. EIM does not fall back to another Python if this one fails a check.",
+    "browseButton": "Browse",
+    "verifyButton": "Verify",
+    "hint": "Select the Python executable file, for example python3.12 or python.exe. On macOS, the file dialog can resolve a Homebrew link to a versioned path. Type the link path (for example /opt/homebrew/bin/python3.12) to keep it working after Homebrew updates.",
+    "verified": "{path} passed all checks. EIM uses it for this installation."
   },
   "prerequisitiesCheck": {
     "title": "Prerequisites Check",

@@ -36,6 +36,9 @@ eim install -a true
 
 # Clean up tool archives after installation (reduces final image size)
 eim install --cleanup true
+
+# Use a specific Python interpreter (EIM stops if it fails a sanity check)
+eim install -n true --python-executable /usr/bin/python3.12
 ```
 
 ### Reducing Docker Image Size
