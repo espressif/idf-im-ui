@@ -40,6 +40,18 @@ At the bottom of the page, you'll also find options to:
 
 ![Version management dashboard](./screenshots/version_management.png)
 
+### What Removing a Version Deletes
+
+**Delete** and `eim remove` delete:
+
+* The whole `esp-idf` directory of the version, including any projects, modified examples and other files inside it. If you installed from an existing repository, this directory is your clone.
+* The directory that contains `esp-idf`, for example `C:\esp\v6.1`, but only if it is empty afterwards.
+* The activation and deactivation scripts of the version and, on Windows, its desktop icon. If you renamed the version, its deactivation scripts and its Fish or CMD activation script are kept.
+
+Projects in other directories are kept, such as the suggested `projects` directory next to your installed versions on Windows. The installed tools are also kept, unless they are inside the deleted `esp-idf` directory. This can happen if you set a relative tool install folder.
+
+**Purge All** and `eim purge` do the same for each installed version.
+
 ## Incomplete Installation Detection
 
 When EIM starts, it automatically checks whether any previously started installations did not finish successfully (status is anything other than *Finished*). If such installations are found, a modal dialog appears immediately:

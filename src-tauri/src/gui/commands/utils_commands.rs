@@ -9,7 +9,7 @@ use sysinfo::System;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
-use crate::gui::ui::send_message;
+use crate::gui::{ui::send_message, utils::projects_dir_command};
 
 const EIM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -42,6 +42,11 @@ pub fn get_system_arch() -> String {
 
     // Get architecture from sysinfo
     System::cpu_arch()
+}
+
+#[tauri::command]
+pub fn get_projects_dir_command(install_path: String) -> String {
+    projects_dir_command(&install_path)
 }
 
 /// Returns the operating system name

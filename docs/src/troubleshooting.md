@@ -308,7 +308,7 @@ eim install -i v5.4.2 --idf-mirror https://git.espressif.com.cn
 
 Those lines can also mean a permission problem, see [EIM-E502](#eim-e502).
 
-**Why:** The disk is full. On Windows this is almost always the `C:` drive: the default install path (`C:\Espressif`), the download cache, and the temp directory (`%TEMP%`) are all on it. On Linux, `/tmp` can also be a small tmpfs (often 1–2 GB) while the home disk has space. EIM does not check free space before it extracts.
+**Why:** The disk is full. On Windows this is almost always the `C:` drive: the default install path (`C:\esp`), the tools directory (`C:\Espressif\tools`), the download cache, and the temp directory (`%TEMP%`) are all on it. On Linux, `/tmp` can also be a small tmpfs (often 1–2 GB) while the home disk has space. EIM does not check free space before it extracts.
 
 **What to do on Windows:** Free space on `C:`, or install to a drive with space. `--path` alone moves only ESP-IDF; the tools stay in `C:\Espressif\tools` unless you also pass `--tool-install-folder-name` and `--tool-download-folder-name`, as in the [FAQ example](./faq.md#can-i-install-esp-idf-to-a-custom-location-or-a-different-hard-drive). `--cleanup true` deletes the downloaded archives after the install.
 
@@ -328,7 +328,7 @@ Remove `$HOME/tmp_build` after the install finishes. On Windows, clear space on 
 
 **Why:** `--path`, the tools directory, or `--esp-idf-json-path` is not writable by this user.
 
-**What to do:** Choose a directory your user can write to, and rerun. Do not fix this by running the whole install as root. Defaults are `~/.espressif` on Linux and macOS and `C:\Espressif` on Windows. Example:
+**What to do:** Choose a directory your user can write to, and rerun. Do not fix this by running the whole install as root. The default install path is `~/.espressif` on Linux and macOS and `C:\esp` on Windows. On Windows, the tools and `eim_idf.json` are in `C:\Espressif\tools` by default. Example:
 
 ```bash
 eim install -i v5.4.2 --path "$HOME/esp/idf"

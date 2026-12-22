@@ -226,6 +226,21 @@ pub fn swap_windows_drive(path: &str, new_drive: &str) -> String {
     }
 }
 
+/// Returns the PowerShell command that creates and enters the suggested
+/// `projects` directory in the install path.
+pub fn projects_dir_command(install_path: &str) -> String {
+    let mut base = String::new();
+    for c in install_path.trim_end_matches(['\\', '/']).chars() {
+        // PowerShell also treats typographic single quotes as string delimiters.
+        if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+            base.push(c);
+        }
+        base.push(c);
+    }
+    let dir = format!("'{base}\\projects'");
+    format!("mkdir -Force {dir}; cd -LiteralPath {dir}")
+}
+
 /// Persistent, findable cache dir for downloaded `.zst` archives:
 /// `<data_local>/eim/offline_archives` (sibling of the logs dir). Not a
 /// TempDir, so an interrupted/closed install leaves the archive for reuse.
@@ -309,6 +324,28 @@ mod tests {
             !is_path_empty_or_nonexistent(path.to_str().unwrap(), &versions),
             "Path that is a file should return false"
         );
+    }
+
+    #[test]
+    fn test_projects_dir_command() {
+        let cases = [
+            (r"C:\esp", r"'C:\esp\projects'"),
+            (r"D:\esp", r"'D:\esp\projects'"),
+            (r"D:\", r"'D:\projects'"),
+            (r"C:\esp\/", r"'C:\esp\projects'"),
+            (r"C:\my $esp [1]", r"'C:\my $esp [1]\projects'"),
+            (r"C:\it's", r"'C:\it''s\projects'"),
+            (
+                "C:\\\u{2018}a\u{2019}\u{201A}b\u{201B}",
+                "'C:\\\u{2018}\u{2018}a\u{2019}\u{2019}\u{201A}\u{201A}b\u{201B}\u{201B}\\projects'",
+            ),
+        ];
+        for (install_path, dir) in cases {
+            assert_eq!(
+                projects_dir_command(install_path),
+                format!("mkdir -Force {dir}; cd -LiteralPath {dir}")
+            );
+        }
     }
 
     #[test]
