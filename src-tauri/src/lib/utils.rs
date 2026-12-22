@@ -1183,7 +1183,32 @@ pub async fn measure_url_score_get(url: &str, timeout: Duration) -> Option<u32> 
     None
 }
 
-/// Return a list of MirrorEntry sorted by latency (lower is better). Unreachable mirrors get None.
+const GITHUB_MIRROR_URL: &str = "https://github.com";
+const TOOLS_MIRROR_GITHUB_PREFERENCE_MS: u32 = 300;
+
+/// For the built-in IDF tools mirror list, prefer GitHub when it is reachable within
+/// [`TOOLS_MIRROR_GITHUB_PREFERENCE_MS`] of the fastest mirror (reduces `/github_assets` CDN traffic).
+fn prefer_github_for_idf_tools_mirrors(mirrors: &[&str], entries: &mut [MirrorEntry]) {
+    if mirrors != crate::get_idf_tools_mirrors_list() {
+        return;
+    }
+    let Some(fastest_ms) = entries.iter().filter_map(|e| e.latency).min() else {
+        return;
+    };
+    let threshold = fastest_ms.saturating_add(TOOLS_MIRROR_GITHUB_PREFERENCE_MS);
+    let Some(i) = entries
+        .iter()
+        .position(|e| e.url == GITHUB_MIRROR_URL && e.latency.is_some_and(|ms| ms <= threshold))
+    else {
+        return;
+    };
+    if i > 0 {
+        entries[..=i].rotate_right(1);
+    }
+}
+
+/// Return a list of `MirrorEntry` sorted by latency (lower is better). Unreachable mirrors get `None`.
+/// Built-in IDF tools probes may reorder reachable GitHub ahead of Espressif mirrors within the preference margin.
 pub async fn calculate_mirrors_latency(mirrors: &[&str]) -> Vec<MirrorEntry> {
     let timeout = Duration::from_millis(3000);
     info!(
@@ -1238,6 +1263,7 @@ pub async fn calculate_mirrors_latency(mirrors: &[&str]) -> Vec<MirrorEntry> {
         }
     }
     mirror_entries.sort();
+    prefer_github_for_idf_tools_mirrors(mirrors, &mut mirror_entries);
     mirror_entries
 }
 

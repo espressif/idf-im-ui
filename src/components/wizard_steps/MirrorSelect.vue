@@ -157,10 +157,18 @@ export default {
     maybeAutoSelectBest(type) {
       if (!this.autoSelect[type]) return;
       const list = this[`${type}_mirrors`];
+      const selectedKey = `selected_${type}_mirror`;
+      // Tools: backend order already applies the GitHub preference margin; do not pick lowest ping.
+      if (type === 'tools') {
+        const firstReachable = list.find((m) => m.ping !== null && m.ping > 0);
+        if (firstReachable) {
+          this[selectedKey] = firstReachable.value;
+        }
+        return;
+      }
       const best = list.filter(m => m.ping !== null && m.ping > 0).reduce((best, cur) => best && best.ping < cur.ping ? best : cur, null);
 
       if (!best) return;
-      const selectedKey = `selected_${type}_mirror`;
       const current = this[selectedKey];
       // If nothing selected or current is slower (or unknown), switch to best
       const currentEntry = list.find(m => m.value === current) || null;

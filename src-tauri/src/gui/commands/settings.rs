@@ -359,7 +359,7 @@ pub async fn get_tools_mirror_latency_entries(app_handle: AppHandle) -> Value {
     let mirror = settings.mirror.clone().unwrap_or_default();
     let mut available_mirrors = idf_im_lib::get_idf_tools_mirrors_list().to_vec();
 
-    if !available_mirrors.contains(&mirror.as_str()) {
+    if !available_mirrors.contains(&mirror.as_str()) && !mirror.is_empty() {
         let mut new_mirrors = vec![mirror.as_str()];
         new_mirrors.extend(available_mirrors);
         available_mirrors = new_mirrors;
