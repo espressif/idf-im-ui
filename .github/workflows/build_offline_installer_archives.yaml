@@ -516,10 +516,10 @@ jobs:
             updated_offline_archives.json \
             s3://espdldata/dl/eim/offline_archives.json
 
-          # CloudFront invalidation
+          # CloudFront invalidation (wildcard '*' must be at the end of the path)
           aws cloudfront create-invalidation \
             --distribution-id ${{ secrets.DL_DISTRIBUTION_ID }} \
-            --paths "/dl/eim/offline_archives.json" "/dl/eim/archive_*.zst"
+            --paths "/dl/eim/offline_archives.json" "/dl/eim/archive_*"
 
           {
             echo "## 📝 offline_archives.json Updated"
