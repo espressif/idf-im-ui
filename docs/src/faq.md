@@ -217,7 +217,7 @@ For GitHub Actions, use the [install-esp-idf-action](https://github.com/espressi
 
 ### The installer crashes on startup / appears to crash immediately after I double-click it
 
-If you downloaded the CLI-only version (e.g., `eim-cli-*.exe`) and double-clicked the executable, this behavior is expected. CLI releases must be run from a terminal/command prompt rather than double-clicking. When you double-click the executable, it opens a terminal window briefly, displays help information, and then closes immediately, which may appear as if the installer crashed. Instead, open PowerShell or Command Prompt, navigate to the file location, and run it with `.\eim-cli-*.exe --help`.
+If you downloaded the CLI-only version (e.g., `eim-cli-*.exe`) and double-clicked the executable, this behavior is expected. CLI releases must be run from a terminal/command prompt rather than double-clicking. When you double-click the executable, it opens a terminal window briefly, displays help information, and then closes immediately, which may appear as if the installer crashed. Instead, open PowerShell or Command Prompt, navigate to the file location, and run `--help` with the exact filename you downloaded. For example, run `.\eim-cli-windows-x64.exe --help`.
 
 ### What shells are supported for activation scripts?
 

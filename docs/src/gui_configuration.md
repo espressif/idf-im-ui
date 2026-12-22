@@ -54,6 +54,8 @@ The clang tool is automatically marked as required to ensure IDE compatibility. 
 
 Specify where ESP-IDF should be installed. The default path is `C:\esp` on Windows and `~/.espressif` on POSIX systems.
 
+See [Select Installation Path](./expert_installation.md#select-installation-path) for how the **Browse** button handles a new parent folder versus an existing checkout.
+
 > **Important:** If you select a path that already contains an existing ESP-IDF Git repository, the installer will use that repository directly and will not rewrite its contents.
 
 The same step also exposes two **advanced / optional** settings that mirror long-standing CLI flags:
