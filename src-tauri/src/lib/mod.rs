@@ -1450,6 +1450,8 @@ pub async fn download_file(
     .await
 }
 
+/// Retries can reuse a partial response with a known length and a strong ETag.
+/// Only bytes written during this call are eligible for reuse.
 pub async fn download_file_and_rename(
     url: &str,
     destination_path: &str,
@@ -1472,6 +1474,17 @@ pub async fn download_file_and_rename(
 
     let file_path = Path::new(destination_path).join(&filename);
 
+    download_with_retries(&client, url, &file_path, progress_sender, retries).await
+}
+
+async fn download_with_retries(
+    client: &reqwest::Client,
+    url: &str,
+    file_path: &Path,
+    progress_sender: Option<Sender<DownloadProgress>>,
+    retries: u32,
+) -> Result<(), std::io::Error> {
+    let mut partial = None;
     for attempt in 1..=retries {
         if attempt > 1 {
             let delay = std::time::Duration::from_secs(2u64.pow(attempt - 1)); // 2s, 4s, 8s, 16s...
@@ -1485,7 +1498,7 @@ pub async fn download_file_and_rename(
             tokio::time::sleep(delay).await;
         }
 
-        let result = attempt_download(&client, url, &file_path, &progress_sender).await;
+        let result = attempt_download(client, url, file_path, &progress_sender, &mut partial).await;
 
         match result {
             Ok(()) => return Ok(()),
@@ -1514,26 +1527,96 @@ pub async fn download_file_and_rename(
     unreachable!()
 }
 
+// Keep the open handle so a retry never appends to an unrelated cached file.
+struct PartialDownload {
+    file: File,
+    etag: reqwest::header::HeaderValue,
+    total: u64,
+    written: u64,
+}
+
 async fn attempt_download(
     client: &reqwest::Client,
     url: &str,
     file_path: &Path,
     progress_sender: &Option<Sender<DownloadProgress>>,
+    partial: &mut Option<PartialDownload>,
 ) -> Result<(), std::io::Error> {
-    let mut response: reqwest::Response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e: reqwest::Error| std::io::Error::other(e))?;
+    use reqwest::header::{
+        ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE, RANGE,
+    };
+    use reqwest::StatusCode;
 
-    if !response.status().is_success() {
+    let mut request = client.get(url).header(ACCEPT_ENCODING, "identity");
+    if let Some(saved) = partial.as_ref() {
+        request = request
+            .header(RANGE, format!("bytes={}-", saved.written))
+            .header(IF_RANGE, saved.etag.clone());
+    }
+    let mut response = request.send().await.map_err(std::io::Error::other)?;
+
+    let mut downloaded = 0;
+    let mut total_size = response.content_length();
+    let mut file;
+    let validator;
+    if response.status() == StatusCode::PARTIAL_CONTENT {
+        let previous = partial
+            .take()
+            .ok_or_else(|| std::io::Error::other("Unexpected 206"))?;
+        let expected = format!(
+            "bytes {}-{}/{}",
+            previous.written,
+            previous.total - 1,
+            previous.total
+        );
+        let headers = response.headers();
+        if headers.get_all(CONTENT_RANGE).iter().count() != 1
+            || headers.get_all(ETAG).iter().count() > 1
+            || headers.get(CONTENT_RANGE).map(|v| v.as_bytes()) != Some(expected.as_bytes())
+            // A server honoring If-Range may omit the ETag on a 206.
+            || headers.get(ETAG).is_some_and(|tag| tag != previous.etag)
+            || headers.contains_key(CONTENT_ENCODING)
+            || total_size.is_some_and(|n| n != previous.total - previous.written)
+        {
+            return Err(std::io::Error::other("Invalid resume response"));
+        }
+        total_size = Some(previous.total);
+        downloaded = previous.written;
+        validator = Some(previous.etag);
+        file = previous.file;
+    } else if response.status() == StatusCode::OK {
+        // If-Range no longer matches, or ranges are unsupported. Replace the prefix.
+        *partial = None;
+        if response.headers().contains_key(CONTENT_RANGE) {
+            return Err(std::io::Error::other(
+                "Unexpected Content-Range on full response",
+            ));
+        }
+        validator = response
+            .headers()
+            .get(ETAG)
+            .filter(|tag| {
+                let bytes = tag.as_bytes();
+                bytes.len() >= 2
+                    && bytes.starts_with(b"\"")
+                    && bytes.ends_with(b"\"")
+                    && bytes[1..bytes.len() - 1]
+                        .iter()
+                        .all(|&b| b >= 0x21 && b != b'"' && b != 0x7f)
+                    && response.headers().get_all(ETAG).iter().count() == 1
+                    && !response.headers().contains_key(CONTENT_ENCODING)
+            })
+            .cloned();
+        file = File::create(file_path)?;
+    } else {
+        if response.status() == StatusCode::RANGE_NOT_SATISFIABLE {
+            *partial = None;
+        }
         return Err(std::io::Error::other(format!(
             "HTTP error: {}",
             response.status()
         )));
     }
-
-    let total_size = response.content_length();
 
     if total_size.is_none() {
         log::debug!(
@@ -1544,12 +1627,31 @@ async fn attempt_download(
 
     log::debug!("Downloading {} to {}", url, file_path.display());
 
-    let mut file = File::create(file_path)?;
-
-    let mut downloaded: u64 = 0;
-
-    while let Some(chunk) = response.chunk().await.map_err(std::io::Error::other)? {
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) if total_size.is_none_or(|total| downloaded == total) => break,
+            result => {
+                if let (Some(etag), Some(total)) = (validator, total_size) {
+                    if downloaded > 0 && downloaded < total {
+                        *partial = Some(PartialDownload {
+                            file,
+                            etag,
+                            total,
+                            written: downloaded,
+                        });
+                    }
+                }
+                return Err(result
+                    .err()
+                    .map(std::io::Error::other)
+                    .unwrap_or_else(|| std::io::Error::other("Incomplete download")));
+            }
+        };
         downloaded += chunk.len() as u64;
+        if total_size.is_some_and(|total| downloaded > total) {
+            return Err(std::io::Error::other("Download exceeded expected size"));
+        }
         file.write_all(&chunk)?;
 
         if let Some(sender) = progress_sender {
@@ -1574,6 +1676,159 @@ async fn attempt_download(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::{download_with_retries, DownloadProgress};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    const INTERRUPTED: &str = "200 OK\r\nETag: \"v1\"\r\nContent-Length: 6\r\n\r\nabc";
+    const REMAINDER: &str =
+        "206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\n\r\ndef";
+
+    // Each response gets its own connection so closing it can simulate a truncated body.
+    async fn check_download(
+        steps: Vec<(&'static str, Option<u64>)>,
+        expected: &str,
+        success: bool,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/archive", listener.local_addr().unwrap());
+        let attempts = steps.len();
+        let server = std::thread::spawn(move || {
+            for (response, offset) in steps {
+                let (mut socket, _) = listener.accept().unwrap();
+                let headers = BufReader::new(&socket)
+                    .lines()
+                    .map(|line| line.unwrap().to_ascii_lowercase())
+                    .take_while(|line| !line.is_empty())
+                    .collect::<Vec<_>>();
+                assert!(headers.iter().any(|h| h == "accept-encoding: identity"));
+                if let Some(offset) = offset {
+                    assert!(headers.contains(&format!("range: bytes={offset}-")));
+                    assert!(headers.iter().any(|h| h == "if-range: \"v1\""));
+                } else {
+                    assert!(!headers
+                        .iter()
+                        .any(|h| h.starts_with("range:") || h.starts_with("if-range:")));
+                }
+                write!(socket, "HTTP/1.1 {response}").unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("archive");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let result = download_with_retries(&client, &url, &path, Some(tx), attempts as u32).await;
+        assert_eq!(result.is_ok(), success, "{result:?}");
+        server.join().unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
+        let events = rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, DownloadProgress::Complete))
+                .count(),
+            usize::from(success)
+        );
+        if success {
+            let size = expected.len() as u64;
+            assert!(
+                matches!(events.as_slice(), [.., DownloadProgress::Progress(n, total), DownloadProgress::Complete] if *n == size && *total == size)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn resume_after_multiple_interruptions() {
+        let short =
+            "206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\n\r\nd";
+        let tail = "206 Partial Content\r\nETag: \"v1\"\r\nContent-Range: bytes 4-5/6\r\nContent-Length: 2\r\n\r\nef";
+        check_download(
+            vec![(INTERRUPTED, None), (short, Some(3)), (tail, Some(4))],
+            "abcdef",
+            true,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn validate_range_before_appending() {
+        for (response, expected, success) in [
+            (REMAINDER, "abcdef", true),
+            (
+                "200 OK\r\nETag: \"v2\"\r\nContent-Length: 3\r\n\r\ndef",
+                "def",
+                true,
+            ),
+            (
+                "206 Partial Content\r\nContent-Range: bytes 2-4/6\r\nContent-Length: 3\r\n\r\ndef",
+                "abc",
+                false,
+            ),
+            (
+                "206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nETag: \"v2\"\r\n\r\ndef",
+                "abc",
+                false,
+            ),
+            (
+                "206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 2\r\n\r\nde",
+                "abc",
+                false,
+            ),
+            (
+                "206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Range: bytes 0-2/6\r\n\r\ndef",
+                "abc",
+                false,
+            ),
+        ] {
+            check_download(
+                vec![(INTERRUPTED, None), (response, Some(3))],
+                expected,
+                success,
+            )
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn restart_after_range_rejection() {
+        check_download(
+            vec![
+                (INTERRUPTED, None),
+                (
+                    "416 Range Not Satisfiable\r\nContent-Length: 0\r\n\r\n",
+                    Some(3),
+                ),
+                ("200 OK\r\nContent-Length: 3\r\n\r\nxyz", None),
+            ],
+            "xyz",
+            true,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn restart_without_a_strong_validator() {
+        for first in [
+            "200 OK\r\nContent-Length: 6\r\n\r\nabc",
+            "200 OK\r\nETag: W/\"v1\"\r\nContent-Length: 6\r\n\r\nabc",
+            "200 OK\r\nETag: \"v1\", \"v2\"\r\nContent-Length: 6\r\n\r\nabc",
+        ] {
+            check_download(
+                vec![
+                    (first, None),
+                    ("200 OK\r\nContent-Length: 3\r\n\r\nxyz", None),
+                ],
+                "xyz",
+                true,
+            )
+            .await;
+        }
+    }
 }
 
 #[derive(Error, Debug)]
